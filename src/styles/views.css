@@ -1,0 +1,220 @@
+.today-checkin__question {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.today-checkin__date {
+  font-size: 13px;
+  color: var(--color-on-surface-variant);
+  margin: 0 0 16px;
+}
+
+.today-checkin__actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.today-checkin__note {
+  margin-bottom: 12px;
+}
+
+.today-checkin__save {
+  width: 100%;
+}
+
+.week-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.week-strip__day {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.week-strip__day:hover {
+  background: var(--color-hover);
+}
+
+.week-strip__day--today {
+  background: rgba(0, 105, 72, 0.06);
+}
+
+.week-strip__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-surface-dim);
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.week-strip__day--done .week-strip__dot {
+  background: var(--color-primary);
+}
+
+.week-strip__day--skipped .week-strip__dot {
+  background: var(--color-surface-dim);
+}
+
+.week-strip__label {
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 48px;
+}
+
+.week-strip__note {
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heatmap--year {
+  grid-template-columns: repeat(26, 1fr);
+  gap: 2px;
+}
+
+.heatmap--year .heatmap__cell {
+  aspect-ratio: 1;
+  min-height: 8px;
+}
+
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.calendar__weekday {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+  padding: 8px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.calendar__day {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  border: 1px solid transparent;
+  cursor: default;
+  position: relative;
+}
+
+.calendar__day--empty {
+  background: transparent;
+}
+
+.calendar__day--out-of-range {
+  color: var(--color-surface-dim);
+  background: var(--color-surface-container-low);
+  cursor: not-allowed;
+}
+
+.calendar__day--in-range {
+  cursor: pointer;
+  background: var(--color-surface-container-lowest);
+  border-color: var(--color-border);
+}
+
+.calendar__day--in-range:hover {
+  background: var(--color-hover);
+}
+
+.calendar__day--done {
+  background: rgba(0, 105, 72, 0.15);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.calendar__day--skipped {
+  background: var(--color-surface-container);
+  color: var(--color-on-surface-variant);
+  text-decoration: line-through;
+}
+
+.calendar__day--today {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+.popover {
+  position: fixed;
+  z-index: 50;
+  background: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-modal);
+  padding: 16px;
+  width: 280px;
+}
+
+.popover__date {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.popover__actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.heatmap {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+
+.heatmap__cell {
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: var(--color-surface-container);
+}
+
+.heatmap__cell--done {
+  background: var(--color-primary);
+}
+
+.heatmap__cell--skipped {
+  background: var(--color-surface-dim);
+}
+
+.heatmap__cell--out {
+  background: transparent;
+  border: 1px dashed var(--color-border);
+}
+
+.heatmap__labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--color-on-surface-variant);
+  margin-top: 8px;
+}
+
+.form-error {
+  padding: 12px;
+  background: var(--color-error-container);
+  color: var(--color-on-error-container);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  margin-bottom: 16px;
+}
