@@ -1,324 +1,290 @@
-import { el, clear } from "../core/dom.js";
-
-import { currentYearMonth, daysRemainingLabel, todayIso, weekStripBounds, monthBounds, mergeDateRanges } from "../core/format.js";
-
-import { goalDashboardPath } from "../core/format.js";
-
+import { el, clear, replaceElement } from "../core/dom.js";
+import { currentYearMonth, daysRemainingLabel, todayIso, weekStripBounds, monthBounds, mergeDateRanges, countWeekProgress, goalDashboardPath } from "../core/format.js";
 import { navigate } from "../core/router.js";
-
 import { getLogsForRange, upsertLog, deleteLog } from "../services/dailyLogs.js";
-
 import { renderGoalTabs } from "../components/goal-tabs.js";
-
 import { renderMonthNav } from "../components/month-nav.js";
-
 import { renderCalendarGrid } from "../components/calendar-grid.js";
-
 import { openDayPopover, closeDayPopover } from "../components/day-popover.js";
-
 import { renderTodayCheckin } from "../components/today-checkin.js";
-
 import { renderWeekStrip } from "../components/week-strip.js";
-
-import { renderHeroProgress } from "../components/goal-progress.js";
-
+import { renderHeroProgress, updateHeroProgress } from "../components/goal-progress.js";
+import { renderMiniStats } from "../components/mini-stats.js";
 import { renderTopbar } from "../components/topbar.js";
-
 import { showError } from "../components/toast.js";
+import { listGoalSummaries } from "../services/goals.js";
 
+export async function mountTickView(container, headerEl, goalId, isCurrent, goalSummary, options = {}) {
+  const tickPath = options.tickPath ?? ((id) => `#/goal/${id}/tick`);
+  const dashboardPath = options.dashboardPath ?? goalDashboardPath;
+  const isReading = (goal) => (goal?.category ?? "general") === "reading";
 
-
-export async function mountTickView(container, headerEl, goalId, isCurrent, goalSummary) {
-
+  const heroForGoal = (g) => {
+    if (isReading(g) && g.targetMinutesTotal) {
+      return {
+        title: "TIẾN ĐỘ ĐỌC",
+        subtitle: `${g.minutesRead ?? 0} / ${g.targetMinutesTotal} phút`,
+        percent: g.progressPercent ?? 0,
+        done: g.minutesRead ?? 0,
+        total: g.targetMinutesTotal,
+        extra: `${g.minutesThisWeek ?? 0} phút tuần này`,
+      };
+    }
+    return {
+      title: isReading(g) ? "TIẾN ĐỘ ĐỌC" : "TIẾN ĐỘ MỤC TIÊU",
+      subtitle: `${g.doneDays} / ${g.totalDays} ngày hoàn thành`,
+      percent: g.progressPercent,
+      done: g.doneDays,
+      total: g.totalDays,
+      extra: daysRemainingLabel(g.daysRemaining),
+    };
+  };
   let { year, month } = currentYearMonth();
-
   let goal = goalSummary ?? null;
-
   let logsByDate = {};
+  let activeTimer = null;
 
+  let viewEl = null;
+  let heroEl = null;
+  let miniStatsEl = null;
+  let checkinEl = null;
+  let weekStripEl = null;
+  let calendarHeaderEl = null;
+  let calendarEl = null;
 
+  const ensureGoal = async () => {
+    if (goal) return true;
+    const summaries = await listGoalSummaries();
+    goal = summaries.find((g) => g.id === goalId) ?? null;
+    return Boolean(goal);
+  };
 
   const loadLogs = async () => {
-
-    if (!goal) {
-
-      throw new Error("Không tìm thấy mục tiêu");
-
-    }
-
-
+    if (!(await ensureGoal())) throw new Error("Không tìm thấy mục tiêu");
 
     const range = mergeDateRanges(weekStripBounds(), monthBounds(year, month));
-
     const logs = await getLogsForRange(goalId, range.fromDate, range.toDate);
-
     if (!isCurrent()) return false;
-
     logsByDate = Object.fromEntries(logs.map((l) => [l.logDate, l]));
-
     return true;
-
   };
 
-
-
-  const saveLog = async (date, { status, note }) => {
-
-    await upsertLog({ goalId, logDate: date, status, note });
-
+  const saveLog = async (date, { status, note, durationMinutes }) => {
+    await upsertLog({ goalId, logDate: date, status, note, durationMinutes });
   };
 
+  const refreshGoalSummary = async () => {
+    const summaries = await listGoalSummaries();
+    const next = summaries.find((g) => g.id === goalId);
+    if (next) goal = next;
+  };
 
-
-  const render = async () => {
-
-    const ok = await loadLogs();
-
-    if (!ok) return;
-
-
-
+  const buildHeader = () => {
     clear(headerEl);
-
-    clear(container);
-
-    closeDayPopover();
-
-
-
     headerEl.append(renderTopbar({
-
       title: goal.title,
-
       subtitle: goal.description || daysRemainingLabel(goal.daysRemaining),
-
     }));
-
-
 
     headerEl.append(renderGoalTabs({
-
       activeTab: "tick",
-
       onSelectTab: (tab) => {
-
-        if (tab === "dashboard") navigate(goalDashboardPath(goalId));
-
+        if (tab === "dashboard") navigate(dashboardPath(goalId));
       },
-
     }));
-
-
-
-    const hero = renderHeroProgress({
-
-      title: "TIẾN ĐỘ MỤC TIÊU",
-
-      subtitle: `${goal.doneDays} / ${goal.totalDays} ngày hoàn thành`,
-
-      percent: goal.progressPercent,
-
-      done: goal.doneDays,
-
-      total: goal.totalDays,
-
-      extra: daysRemainingLabel(goal.daysRemaining),
-
-    });
-
-
-
-    const todayLog = logsByDate[todayIso()];
-
-    const checkin = renderTodayCheckin({
-
-      todayLog,
-
-      onSave: async (data) => {
-
-        try {
-
-          await saveLog(todayIso(), data);
-
-          await render();
-
-        } catch (err) {
-
-          showError(err.message);
-
-        }
-
-      },
-
-    });
-
-
-
-    const weekStrip = renderWeekStrip({
-
-      logsByDate,
-
-      onDayClick: (date) => {
-
-        const log = logsByDate[date];
-
-        openDayPopover({
-
-          date,
-
-          log,
-
-          clientX: window.innerWidth / 2,
-
-          clientY: window.innerHeight / 2,
-
-          onSave: async (data) => {
-
-            try {
-
-              await saveLog(date, data);
-
-              await render();
-
-            } catch (err) {
-
-              showError(err.message);
-
-            }
-
-          },
-
-          onDelete: async () => {
-
-            try {
-
-              await deleteLog(goalId, date);
-
-              await render();
-
-            } catch (err) {
-
-              showError(err.message);
-
-            }
-
-          },
-
-        });
-
-      },
-
-    });
-
-
-
-    const checkinRow = el("div", { className: "tick-checkin-row" }, [checkin, weekStrip]);
-
-
-
-    const calendarHeader = el("div", { className: "view-header" }, [
-
-      el("h2", { className: "section-title", text: "Lịch tháng" }),
-
-      renderMonthNav({
-
-        year,
-
-        month,
-
-        onChange: ({ year: y, month: m }) => { year = y; month = m; render(); },
-
-      }),
-
-    ]);
-
-
-
-    const calendar = renderCalendarGrid({
-
-      year,
-
-      month,
-
-      goalStart: goal.startDate,
-
-      goalEnd: goal.endDate,
-
-      logsByDate,
-
-      onDayClick: (date, e) => {
-
-        openDayPopover({
-
-          date,
-
-          log: logsByDate[date],
-
-          clientX: e.clientX,
-
-          clientY: e.clientY,
-
-          onSave: async (data) => {
-
-            try {
-
-              await saveLog(date, data);
-
-              await render();
-
-            } catch (err) {
-
-              showError(err.message);
-
-            }
-
-          },
-
-          onDelete: async () => {
-
-            try {
-
-              await deleteLog(goalId, date);
-
-              await render();
-
-            } catch (err) {
-
-              showError(err.message);
-
-            }
-
-          },
-
-        });
-
-      },
-
-    });
-
-
-
-    if (!isCurrent()) return;
-
-    container.append(hero, checkinRow, calendarHeader, calendar);
-
   };
 
+  const buildWeekStrip = (render) => renderWeekStrip({
+    logsByDate,
+    onDayClick: (date) => {
+      const log = logsByDate[date];
+      openDayPopover({
+        date,
+        log,
+        showMinutes: isReading(goal),
+        clientX: window.innerWidth / 2,
+        clientY: window.innerHeight / 2,
+        onSave: async (data) => {
+          try {
+            await saveLog(date, data);
+            await render({ refreshGoalStats: true, changedDate: date });
+          } catch (err) {
+            showError(err.message);
+          }
+        },
+        onDelete: async () => {
+          try {
+            await deleteLog(goalId, date);
+            await render({ refreshGoalStats: true, changedDate: date });
+          } catch (err) {
+            showError(err.message);
+          }
+        },
+      });
+    },
+  });
 
+  const buildCalendarHeader = (render) => el("div", { className: "view-header" }, [
+    el("h2", { className: "section-title", text: "Lịch tháng" }),
+    renderMonthNav({
+      year,
+      month,
+      onChange: ({ year: y, month: m }) => {
+        year = y;
+        month = m;
+        render({ monthChanged: true });
+      },
+    }),
+  ]);
 
-  try {
+  const buildCalendar = (render) => renderCalendarGrid({
+    year,
+    month,
+    goalStart: goal.startDate,
+    goalEnd: goal.endDate,
+    logsByDate,
+    onDayClick: (date, e) => {
+      openDayPopover({
+        date,
+        log: logsByDate[date],
+        showMinutes: isReading(goal),
+        clientX: e.clientX,
+        clientY: e.clientY,
+        onSave: async (data) => {
+          try {
+            await saveLog(date, data);
+            await render({ refreshGoalStats: true, changedDate: date });
+          } catch (err) {
+            showError(err.message);
+          }
+        },
+        onDelete: async () => {
+          try {
+            await deleteLog(goalId, date);
+            await render({ refreshGoalStats: true, changedDate: date });
+          } catch (err) {
+            showError(err.message);
+          }
+        },
+      });
+    },
+  });
 
-    await render();
+  const patchHero = () => {
+    const hero = heroForGoal(goal);
+    updateHeroProgress(heroEl, hero);
+  };
 
-  } catch (err) {
+  const patchMiniStats = () => {
+    const { done: weekDone, total: weekTotal } = countWeekProgress(
+      logsByDate,
+      goal.startDate,
+      goal.endDate,
+    );
+    const next = renderMiniStats({
+      streak: goal.currentStreak ?? 0,
+      daysRemaining: goal.daysRemaining,
+      weekDone,
+      weekTotal,
+    });
+    miniStatsEl = replaceElement(miniStatsEl, next);
+  };
 
+  const patchWeekStrip = (render) => {
+    const next = buildWeekStrip(render);
+    weekStripEl = replaceElement(weekStripEl, next);
+  };
+
+  const patchCalendar = (render) => {
+    calendarHeaderEl = replaceElement(calendarHeaderEl, buildCalendarHeader(render));
+    calendarEl = replaceElement(calendarEl, buildCalendar(render));
+  };
+
+  const patchCheckin = (render, { allowTimerReset }) => {
+    activeTimer?.stopTimer?.();
+    activeTimer = null;
+    const todayLog = logsByDate[todayIso()];
+    const next = renderTodayCheckin({
+      todayLog,
+      onSave: async (data) => {
+        try {
+          await saveLog(todayIso(), data);
+          await render({ refreshGoalStats: true, allowTimerReset: true, changedDate: todayIso() });
+        } catch (err) {
+          showError(err.message);
+        }
+      },
+    });
+    checkinEl = replaceElement(checkinEl, next);
+    activeTimer = checkinEl.timerWidget;
+  };
+
+  const buildShell = (render) => {
+    buildHeader();
+    closeDayPopover();
+
+    heroEl = renderHeroProgress(heroForGoal(goal));
+
+    miniStatsEl = el("div");
+    checkinEl = el("div");
+    weekStripEl = el("div");
+    const checkinRow = el("div", { className: "tick-checkin-row" }, [checkinEl, weekStripEl]);
+
+    calendarHeaderEl = el("div");
+    calendarEl = el("div");
+
+    viewEl = el("div", { className: "goal-view tick-view view-enter" }, [
+      heroEl,
+      miniStatsEl,
+      checkinRow,
+      calendarHeaderEl,
+      calendarEl,
+    ]);
+
+    container.append(viewEl);
+
+    patchMiniStats();
+    patchWeekStrip(render);
+    patchCalendar(render);
+    patchCheckin(render, { allowTimerReset: true });
+  };
+
+  const render = async ({ monthChanged = false, refreshGoalStats = false, allowTimerReset = false, changedDate = null } = {}) => {
+    const ok = await loadLogs();
+    if (!ok) return;
     if (!isCurrent()) return;
 
+    if (!viewEl) {
+      clear(container);
+      buildShell(render);
+      return;
+    }
+
+    if (monthChanged) {
+      patchCalendar(render);
+      patchWeekStrip(render);
+      patchMiniStats();
+      patchHero();
+      return;
+    }
+
+    if (refreshGoalStats) {
+      await refreshGoalSummary();
+      patchWeekStrip(render);
+      patchMiniStats();
+      patchHero();
+      patchCalendar(render);
+      if (changedDate === todayIso()) {
+        patchCheckin(render, { allowTimerReset });
+      }
+    }
+  };
+
+  try {
+    await render({ allowTimerReset: true });
+  } catch (err) {
+    if (!isCurrent()) return;
     clear(container);
-
     container.append(el("p", { text: err.message }));
-
   }
-
 }
-

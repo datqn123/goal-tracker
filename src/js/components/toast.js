@@ -1,6 +1,7 @@
 import { el } from "../core/dom.js";
 
 let container = null;
+const EXIT_MS = 200;
 
 export function showError(message) {
   show(message, "error");
@@ -17,5 +18,10 @@ function show(message, type) {
   }
   const toast = el("div", { className: `toast toast--${type}`, text: message });
   container.append(toast);
-  setTimeout(() => toast.remove(), 4000);
+  requestAnimationFrame(() => toast.classList.add("toast--enter"));
+  setTimeout(() => {
+    toast.classList.remove("toast--enter");
+    toast.classList.add("toast--exit");
+    setTimeout(() => toast.remove(), EXIT_MS);
+  }, 4000);
 }

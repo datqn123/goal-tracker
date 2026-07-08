@@ -4,8 +4,9 @@ import { showError } from "./toast.js";
 
 let popoverEl = null;
 let outsideHandler = null;
+const EXIT_MS = 150;
 
-export function closeDayPopover() {
+function removePopover() {
   if (outsideHandler) {
     document.removeEventListener("click", outsideHandler);
     outsideHandler = null;
@@ -16,11 +17,30 @@ export function closeDayPopover() {
   }
 }
 
-export function openDayPopover({ date, log, clientX, clientY, onSave, onDelete }) {
+export function closeDayPopover() {
+  if (!popoverEl) return;
+  const node = popoverEl;
+  popoverEl = null;
+  if (outsideHandler) {
+    document.removeEventListener("click", outsideHandler);
+    outsideHandler = null;
+  }
+  node.classList.remove("popover--visible");
+  setTimeout(() => node.remove(), EXIT_MS);
+}
+
+export function openDayPopover({ date, log, clientX, clientY, onSave, onDelete, showMinutes = false }) {
   closeDayPopover();
 
   const noteInput = el("textarea", { className: "textarea", placeholder: "Ghi chú (tùy chọn)" });
   if (log?.note) noteInput.value = log.note;
+
+  const minutesInput = showMinutes
+    ? el("input", { className: "input", type: "number", min: "0", step: "1", placeholder: "Phút đọc" })
+    : null;
+  if (minutesInput && log?.durationMinutes) {
+    minutesInput.value = String(log.durationMinutes);
+  }
 
   let selectedStatus = log?.status ?? null;
 
@@ -47,6 +67,7 @@ export function openDayPopover({ date, log, clientX, clientY, onSave, onDelete }
   popoverEl = el("div", { className: "popover" }, [
     el("div", { className: "popover__date", text: formatDateVi(date) }),
     el("div", { className: "popover__actions" }, [doneBtn, skipBtn]),
+    minutesInput,
     noteInput,
     el("div", { className: "modal__actions" }, [
       log
@@ -71,7 +92,7 @@ export function openDayPopover({ date, log, clientX, clientY, onSave, onDelete }
             showError("Chọn Hoàn thành hoặc Bỏ qua");
             return;
           }
-          onSave({ status: selectedStatus, note: noteInput.value.trim() || null });
+          onSave({ status: selectedStatus, note: noteInput.value.trim() || null, durationMinutes: minutesInput?.value ? Number(minutesInput.value) : undefined });
           closeDayPopover();
         },
       }),
@@ -86,6 +107,7 @@ export function openDayPopover({ date, log, clientX, clientY, onSave, onDelete }
   popoverEl.style.top = `${top}px`;
 
   document.body.append(popoverEl);
+  requestAnimationFrame(() => popoverEl.classList.add("popover--visible"));
 
   outsideHandler = (e) => {
     if (popoverEl && !popoverEl.contains(e.target)) closeDayPopover();

@@ -10,11 +10,22 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var k = "goal-tracker-theme";
+        var t = localStorage.getItem(k);
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      })();
+    </script>
     <link rel="stylesheet" href="styles/tokens.css" />
     <link rel="stylesheet" href="styles/reset.css" />
     <link rel="stylesheet" href="styles/layout.css" />
     <link rel="stylesheet" href="styles/components.css" />
     <link rel="stylesheet" href="styles/views.css" />
+    <link rel="stylesheet" href="styles/motion.css" />
     <script src="assets/chart.umd.min.js"></script>
     <script type="module" src="js/main.js"></script>
   </head>

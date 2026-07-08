@@ -21,6 +21,10 @@ pub struct WeekStat {
 pub struct DayCell {
     pub date: String,
     pub status: Option<String>,
+    #[serde(default)]
+    pub done_count: u32,
+    #[serde(default)]
+    pub active_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]

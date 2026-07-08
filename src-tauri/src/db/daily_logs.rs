@@ -43,16 +43,18 @@ pub fn upsert(conn: &Connection, input: &UpsertDailyLogInput) -> DbResult<DailyL
     conn.execute(
         "INSERT INTO daily_logs
          (goal_id, log_date, status, note, duration_minutes, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)
+         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 0), ?6, ?6)
          ON CONFLICT(goal_id, log_date) DO UPDATE SET
            status = excluded.status,
            note = excluded.note,
+           duration_minutes = COALESCE(?5, daily_logs.duration_minutes),
            updated_at = excluded.updated_at",
         params![
             input.goal_id,
             input.log_date,
             input.status,
             input.note,
+            input.duration_minutes,
             now,
         ],
     )?;
@@ -132,6 +134,8 @@ mod tests {
                 description: None,
                 start_date: "2026-07-01".to_string(),
                 end_date: "2026-07-31".to_string(),
+                category: None,
+                target_minutes_total: None,
             },
         )
         .unwrap()
@@ -149,6 +153,7 @@ mod tests {
                 log_date: "2026-07-05".to_string(),
                 status: "done".to_string(),
                 note: Some("OK".to_string()),
+                duration_minutes: None,
             },
         )
         .unwrap();
@@ -169,6 +174,7 @@ mod tests {
             log_date: "2026-07-10".to_string(),
             status: "done".to_string(),
             note: None,
+            duration_minutes: None,
         };
         upsert(&conn, &input).unwrap();
 
@@ -187,6 +193,40 @@ mod tests {
     }
 
     #[test]
+    fn upsert_without_duration_preserves_existing_minutes() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        let goal_id = setup_goal(&conn);
+
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: "2026-07-05".to_string(),
+                status: "done".to_string(),
+                note: None,
+                duration_minutes: Some(45),
+            },
+        )
+        .unwrap();
+
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: "2026-07-05".to_string(),
+                status: "done".to_string(),
+                note: Some("Updated".to_string()),
+                duration_minutes: None,
+            },
+        )
+        .unwrap();
+
+        let logs = get_for_month(&conn, goal_id, 2026, 7).unwrap();
+        assert_eq!(logs[0].duration_minutes, 45);
+        assert_eq!(logs[0].note.as_deref(), Some("Updated"));
+    }
+
+    #[test]
     fn delete_removes_log() {
         let conn = open(std::path::Path::new(":memory:")).unwrap();
         let goal_id = setup_goal(&conn);
@@ -198,6 +238,7 @@ mod tests {
                 log_date: "2026-07-03".to_string(),
                 status: "done".to_string(),
                 note: None,
+                duration_minutes: None,
             },
         )
         .unwrap();

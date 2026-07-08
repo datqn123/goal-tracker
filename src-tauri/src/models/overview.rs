@@ -11,12 +11,16 @@ pub struct GoalSummary {
     pub start_date: String,
     pub end_date: String,
     pub status: String,
+    pub category: String,
     pub current_streak: u32,
     pub longest_streak: u32,
     pub progress_percent: u32,
     pub days_remaining: i32,
     pub done_days: u32,
     pub total_days: u32,
+    pub target_minutes_total: Option<i64>,
+    pub minutes_read: i64,
+    pub minutes_this_week: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,6 +1,11 @@
 import { el, clear } from "./core/dom.js";
 import {
   overviewPath,
+  readingBoardPath,
+  readingDashboardPath,
+  readingNewPath,
+  readingBookTickPath,
+  readingBookDashboardPath,
   goalTickPath,
   goalsNewPath,
   goalDashboardPath,
@@ -14,14 +19,23 @@ import { openGoalEditModal } from "./views/goal-edit-view.js";
 import { mountTickView } from "./views/tick-view.js";
 import { mountDashboardView } from "./views/dashboard-view.js";
 import { mountOverviewView } from "./views/overview-view.js";
+import { mountReadingBoardView } from "./views/reading-board-view.js";
+import { mountReadingDashboardView } from "./views/reading-dashboard-view.js";
+import { mountReadingCreate } from "./views/reading-create-view.js";
 import { openConfirm } from "./components/confirm-dialog.js";
 import { showError, showSuccess } from "./components/toast.js";
 import { closeModal } from "./components/modal.js";
 import { closeDayPopover } from "./components/day-popover.js";
+import { initTheme } from "./core/theme.js";
+import { renderThemeToggle } from "./components/theme-toggle.js";
+
+initTheme();
 
 const shell = {
   sidebarHost: null,
   headerEl: null,
+  headerToolsEl: null,
+  headerBodyEl: null,
   contentEl: null,
   goals: [],
   activeGoalId: null,
@@ -36,7 +50,7 @@ async function refreshSidebar() {
   try {
     const goals = await listGoalSummaries();
     if (fetchId !== sidebarFetchId) return;
-    shell.goals = goals;
+    shell.goals = goals.filter((g) => (g.category ?? "general") !== "reading");
   } catch (err) {
     if (fetchId !== sidebarFetchId) return;
     showError(err.message);
@@ -59,6 +73,7 @@ function renderSidebarIntoHost() {
         renderSidebarIntoHost();
       },
       onNavOverview: () => navigate(overviewPath()),
+      onNavReading: () => navigate(readingBoardPath()),
       onGoalSelect: (id) => {
         shell.activeNav = "goal";
         navigate(goalTickPath(id));
@@ -93,7 +108,13 @@ function renderSidebarIntoHost() {
 function mountShell() {
   const root = document.getElementById("app-root");
   shell.sidebarHost = el("div");
-  shell.headerEl = el("div", { className: "main__header" });
+  shell.headerToolsEl = el("div", { className: "main__header-tools" });
+  shell.headerBodyEl = el("div", { className: "main__header-body" });
+  shell.headerEl = el("div", { className: "main__header" }, [
+    shell.headerToolsEl,
+    shell.headerBodyEl,
+  ]);
+  shell.headerToolsEl.append(renderThemeToggle());
   shell.contentEl = el("div", { className: "main__content" });
 
   root.append(
@@ -111,17 +132,64 @@ register("overview", async (_route, isCurrent) => {
   shell.activeNav = "overview";
   await refreshSidebar();
   if (!isCurrent()) return;
-  clear(shell.headerEl);
+  clear(shell.headerBodyEl);
   clear(shell.contentEl);
   if (shell.goals.length === 0) {
     renderGoalsEmpty(shell.contentEl, () => navigate(goalsNewPath()));
     return;
   }
-  await mountOverviewView(shell.contentEl, shell.headerEl, isCurrent, {
+  await mountOverviewView(shell.contentEl, shell.headerBodyEl, isCurrent, {
     onSearch: (q) => {
       shell.searchQuery = q;
       renderSidebarIntoHost();
     },
+  });
+});
+
+register("reading-board", async (_route, isCurrent) => {
+  closeModal();
+  closeDayPopover();
+  shell.activeGoalId = null;
+  shell.activeNav = "reading";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  clear(shell.headerBodyEl);
+  clear(shell.contentEl);
+  await mountReadingBoardView(shell.contentEl, shell.headerBodyEl, isCurrent, {
+    onNewBook: () => navigate(readingNewPath()),
+    onOpenDashboard: () => navigate(readingDashboardPath()),
+    onOpenBookTick: (id) => navigate(readingBookTickPath(id)),
+    onOpenBookDashboard: (id) => navigate(readingBookDashboardPath(id)),
+  });
+});
+
+register("reading-overview-dashboard", async (_route, isCurrent) => {
+  closeModal();
+  closeDayPopover();
+  shell.activeGoalId = null;
+  shell.activeNav = "reading";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  clear(shell.headerBodyEl);
+  clear(shell.contentEl);
+  await mountReadingDashboardView(shell.contentEl, shell.headerBodyEl, isCurrent, {
+    onBack: () => navigate(readingBoardPath()),
+  });
+});
+
+register("reading-create", async (_route, isCurrent) => {
+  shell.activeGoalId = null;
+  shell.activeNav = "reading";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  clear(shell.headerBodyEl);
+  clear(shell.contentEl);
+  await mountReadingCreate({
+    onCreated: async (goalId) => {
+      await refreshSidebar();
+      navigate(readingBookTickPath(goalId));
+    },
+    onCancel: () => navigate(readingBoardPath()),
   });
 });
 
@@ -135,7 +203,7 @@ register("goal-create", async (_route, isCurrent) => {
   shell.activeNav = "overview";
   await refreshSidebar();
   if (!isCurrent()) return;
-  clear(shell.headerEl);
+  clear(shell.headerBodyEl);
   clear(shell.contentEl);
   await mountGoalCreate({
     onCreated: async () => {
@@ -154,7 +222,7 @@ register("tick", async (route, isCurrent) => {
   await refreshSidebar();
   if (!isCurrent()) return;
   const goalSummary = shell.goals.find((g) => g.id === route.goalId);
-  await mountTickView(shell.contentEl, shell.headerEl, route.goalId, isCurrent, goalSummary);
+  await mountTickView(shell.contentEl, shell.headerBodyEl, route.goalId, isCurrent, goalSummary);
 });
 
 register("dashboard", async (route, isCurrent) => {
@@ -165,7 +233,37 @@ register("dashboard", async (route, isCurrent) => {
   await refreshSidebar();
   if (!isCurrent()) return;
   try {
-    await mountDashboardView(shell.contentEl, shell.headerEl, route.goalId, isCurrent);
+    await mountDashboardView(shell.contentEl, shell.headerBodyEl, route.goalId, isCurrent);
+  } catch (err) {
+    if (isCurrent()) showError(err.message);
+  }
+});
+
+register("reading-book-tick", async (route, isCurrent) => {
+  closeModal();
+  shell.activeGoalId = route.goalId;
+  shell.activeNav = "reading";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  const goalSummary = shell.goals.find((g) => g.id === route.goalId);
+  await mountTickView(shell.contentEl, shell.headerBodyEl, route.goalId, isCurrent, goalSummary, {
+    tickPath: readingBookTickPath,
+    dashboardPath: readingBookDashboardPath,
+  });
+});
+
+register("reading-book-dashboard", async (route, isCurrent) => {
+  closeModal();
+  closeDayPopover();
+  shell.activeGoalId = route.goalId;
+  shell.activeNav = "reading";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  try {
+    await mountDashboardView(shell.contentEl, shell.headerBodyEl, route.goalId, isCurrent, {
+      tickPath: readingBookTickPath,
+      dashboardPath: readingBookDashboardPath,
+    });
   } catch (err) {
     if (isCurrent()) showError(err.message);
   }
@@ -174,6 +272,7 @@ register("dashboard", async (route, isCurrent) => {
 setRouteListener((route) => {
   if (route.goalId) shell.activeGoalId = route.goalId;
   if (route.name === "overview") shell.activeNav = "overview";
+  if (route.name.startsWith("reading")) shell.activeNav = "reading";
 });
 
 window.addEventListener("unhandledrejection", (e) => {

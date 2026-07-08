@@ -11,6 +11,8 @@ pub struct Goal {
     pub end_date: String,
     pub created_at: String,
     pub status: String,
+    pub category: String,
+    pub target_minutes_total: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -20,6 +22,8 @@ pub struct CreateGoalInput {
     pub description: Option<String>,
     pub start_date: String,
     pub end_date: String,
+    pub category: Option<String>,
+    pub target_minutes_total: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -29,6 +33,8 @@ pub struct UpdateGoalInput {
     pub description: Option<String>,
     pub start_date: String,
     pub end_date: String,
+    pub category: Option<String>,
+    pub target_minutes_total: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +45,8 @@ pub struct GoalRecord {
     pub start_date: String,
     pub end_date: String,
     pub created_at: String,
+    pub category: String,
+    pub target_minutes_total: Option<i64>,
 }
 
 pub fn parse_date(value: &str) -> Option<NaiveDate> {
@@ -71,6 +79,8 @@ pub fn to_goal(record: GoalRecord, today: NaiveDate) -> Goal {
         end_date: record.end_date.clone(),
         created_at: record.created_at,
         status: compute_status(&record.start_date, &record.end_date, today),
+        category: record.category,
+        target_minutes_total: record.target_minutes_total,
     }
 }
 

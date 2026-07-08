@@ -2,10 +2,11 @@ import { el } from "../core/dom.js";
 import { formatDateShort, daysRemainingLabel } from "../core/format.js";
 import { renderStatusChip } from "./status-chip.js";
 import { renderProgressBar } from "./goal-progress.js";
+import { renderStreakBadge } from "./streak-display.js";
 
 function iconBtn(label, className, onClick) {
   const btn = el("button", {
-    className: `btn btn--icon btn--ghost sidebar-goal__action ${className}`,
+    className: `btn btn--icon sidebar-goal__action ${className}`,
     type: "button",
     title: label,
     text: label === "Sửa" ? "✎" : "🗑",
@@ -30,7 +31,7 @@ function renderGoalCard(goal, { activeGoalId, onGoalSelect, onEdit, onDelete }) 
     el("span", { className: "sidebar-goal__dates", text: `${formatDateShort(goal.startDate)} → ${formatDateShort(goal.endDate)}` }),
     renderProgressBar(goal.progressPercent),
     el("div", { className: "sidebar-goal__meta" }, [
-      el("span", { text: `🔥 ${goal.currentStreak} ngày` }),
+      renderStreakBadge(goal.currentStreak ?? 0, { compact: true }),
       el("span", { text: daysRemainingLabel(goal.daysRemaining) }),
     ]),
   ]);
@@ -52,6 +53,7 @@ export function renderSidebar({
   searchQuery,
   onSearch,
   onNavOverview,
+  onNavReading,
   onGoalSelect,
   onNewGoal,
   onEdit,
@@ -86,6 +88,14 @@ export function renderSidebar({
     }, [
       el("span", { className: "sidebar__nav-icon", text: "📊" }),
       el("span", { text: "Tổng quan" }),
+    ]),
+    el("button", {
+      className: `sidebar__nav-item${activeNav === "reading" ? " sidebar__nav-item--active" : ""}`,
+      type: "button",
+      onClick: onNavReading,
+    }, [
+      el("span", { className: "sidebar__nav-icon", text: "📚" }),
+      el("span", { text: "Đọc sách" }),
     ]),
   ]);
 

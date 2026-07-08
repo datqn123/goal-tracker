@@ -5,7 +5,8 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::commands::error::map_db_error;
-use crate::db::{overview, reports, streak};
+use crate::db::{overview, reading, reports, streak};
+use crate::models::reading::ReadingOverviewReport;
 use crate::models::overview::OverviewReport;
 use crate::models::report::{GoalReport, StreakInfo};
 
@@ -43,4 +44,12 @@ pub fn get_overview_report(
 ) -> Result<OverviewReport, String> {
     let conn = state.lock().map_err(|err| err.to_string())?;
     overview::build_overview(&conn, Utc::now().date_naive(), year, month).map_err(map_db_error)
+}
+
+#[tauri::command]
+pub fn get_reading_overview_report(
+    state: State<'_, Mutex<Connection>>,
+) -> Result<ReadingOverviewReport, String> {
+    let conn = state.lock().map_err(|err| err.to_string())?;
+    reading::build_overview(&conn, Utc::now().date_naive()).map_err(map_db_error)
 }

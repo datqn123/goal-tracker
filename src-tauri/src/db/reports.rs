@@ -48,7 +48,7 @@ fn build_weekly_stats(
         };
 
         stats.push(WeekStat {
-            week_label: format!("T{week_index} {total}"),
+            week_label: format!("Tuần {week_index}"),
             done,
             total,
             percent,
@@ -74,12 +74,18 @@ fn build_heatmap(
 
     while day <= month_end {
         let date = day.format("%Y-%m-%d").to_string();
-        let status = if in_range(day, goal_start, goal_end) {
+        let in_goal = in_range(day, goal_start, goal_end);
+        let status = if in_goal {
             log_map.get(&date).cloned()
         } else {
             None
         };
-        cells.push(DayCell { date, status });
+        cells.push(DayCell {
+            date,
+            status: status.clone(),
+            done_count: if status.as_deref() == Some("done") { 1 } else { 0 },
+            active_count: if in_goal { 1 } else { 0 },
+        });
         day += Duration::days(1);
     }
 

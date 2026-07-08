@@ -2,6 +2,7 @@ pub mod daily_logs;
 pub mod dates;
 pub mod goals;
 pub mod overview;
+pub mod reading;
 pub mod reports;
 pub mod schema;
 pub mod streak;

@@ -19,6 +19,11 @@ export function clear(node) {
   node.replaceChildren();
 }
 
+export function replaceElement(oldNode, newNode) {
+  oldNode.replaceWith(newNode);
+  return newNode;
+}
+
 export function delegate(parent, selector, event, handler) {
   parent.addEventListener(event, (e) => {
     const target = e.target.closest(selector);

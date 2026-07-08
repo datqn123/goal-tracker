@@ -12,12 +12,14 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GoalRecord> {
         start_date: row.get(3)?,
         end_date: row.get(4)?,
         created_at: row.get(5)?,
+        category: row.get(6)?,
+        target_minutes_total: row.get(7)?,
     })
 }
 
 pub fn list(conn: &Connection) -> DbResult<Vec<GoalRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, description, start_date, end_date, created_at
+        "SELECT id, title, description, start_date, end_date, created_at, category, target_minutes_total
          FROM goals ORDER BY created_at DESC",
     )?;
 
@@ -31,7 +33,7 @@ pub fn list(conn: &Connection) -> DbResult<Vec<GoalRecord>> {
 
 pub fn get_by_id(conn: &Connection, id: i64) -> DbResult<GoalRecord> {
     conn.query_row(
-        "SELECT id, title, description, start_date, end_date, created_at
+        "SELECT id, title, description, start_date, end_date, created_at, category, target_minutes_total
          FROM goals WHERE id = ?1",
         [id],
         map_row,
@@ -44,29 +46,46 @@ pub fn get_by_id(conn: &Connection, id: i64) -> DbResult<GoalRecord> {
 
 pub fn insert(conn: &Connection, input: &CreateGoalInput) -> DbResult<i64> {
     let created_at = Utc::now().to_rfc3339();
+    let category = input
+        .category
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("general");
     conn.execute(
-        "INSERT INTO goals (title, description, start_date, end_date, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO goals (title, description, start_date, end_date, created_at, category, target_minutes_total)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             input.title.trim(),
             input.description,
             input.start_date,
             input.end_date,
             created_at,
+            category,
+            input.target_minutes_total,
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn update(conn: &Connection, id: i64, input: &crate::models::goal::UpdateGoalInput) -> DbResult<()> {
+    let existing = get_by_id(conn, id)?;
+    let category = input
+        .category
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or(existing.category);
+    let target_minutes_total = input.target_minutes_total.or(existing.target_minutes_total);
     conn.execute(
-        "UPDATE goals SET title = ?1, description = ?2, start_date = ?3, end_date = ?4
-         WHERE id = ?5",
+        "UPDATE goals SET title = ?1, description = ?2, start_date = ?3, end_date = ?4, category = ?5, target_minutes_total = ?6
+         WHERE id = ?7",
         params![
             input.title.trim(),
             input.description,
             input.start_date,
             input.end_date,
+            category,
+            target_minutes_total,
             id,
         ],
     )?;
@@ -89,6 +108,8 @@ mod tests {
             description: Some("Học tiếng Nhật".to_string()),
             start_date: "2026-01-01".to_string(),
             end_date: "2026-06-30".to_string(),
+            category: None,
+            target_minutes_total: None,
         }
     }
 

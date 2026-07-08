@@ -18,6 +18,8 @@ pub struct UpsertDailyLogInput {
     pub log_date: String,
     pub status: String,
     pub note: Option<String>,
+    #[serde(default)]
+    pub duration_minutes: Option<i32>,
 }
 
 pub fn validate_upsert_input(input: &UpsertDailyLogInput) -> Result<(), String> {

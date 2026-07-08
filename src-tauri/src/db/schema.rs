@@ -2,6 +2,18 @@ use rusqlite::Connection;
 
 use crate::db::DbResult;
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> DbResult<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn init(conn: &Connection) -> DbResult<()> {
     conn.execute_batch(
         "
@@ -11,7 +23,9 @@ pub fn init(conn: &Connection) -> DbResult<()> {
             description TEXT,
             start_date TEXT NOT NULL,
             end_date TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'general',
+            target_minutes_total INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS daily_logs (
@@ -31,6 +45,13 @@ pub fn init(conn: &Connection) -> DbResult<()> {
         CREATE INDEX IF NOT EXISTS idx_daily_logs_goal_date ON daily_logs(goal_id, log_date);
         ",
     )?;
+
+    if !has_column(conn, "goals", "category")? {
+        conn.execute("ALTER TABLE goals ADD COLUMN category TEXT NOT NULL DEFAULT 'general'", [])?;
+    }
+    if !has_column(conn, "goals", "target_minutes_total")? {
+        conn.execute("ALTER TABLE goals ADD COLUMN target_minutes_total INTEGER", [])?;
+    }
     Ok(())
 }
 

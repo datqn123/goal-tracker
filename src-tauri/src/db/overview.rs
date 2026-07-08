@@ -1,5 +1,5 @@
 use chrono::{Datelike, Duration, NaiveDate};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 
 use crate::db::daily_logs::LogIndex;
 use crate::db::dates::{in_range, month_bounds};
@@ -62,6 +62,29 @@ fn goal_progress(
     (done, total, percent.min(100), remaining)
 }
 
+fn week_start(today: NaiveDate) -> NaiveDate {
+    let weekday = today.weekday().num_days_from_monday() as i64;
+    today - Duration::days(weekday)
+}
+
+fn reading_minutes(conn: &Connection, goal_id: i64, from: &str, to: &str) -> DbResult<i64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(duration_minutes), 0)
+         FROM daily_logs
+         WHERE goal_id = ?1 AND log_date >= ?2 AND log_date <= ?3 AND status = 'done'",
+        params![goal_id, from, to],
+        |row| row.get::<_, i64>(0),
+    )
+    .map_err(Into::into)
+}
+
+fn reading_progress_percent(minutes_read: i64, target: Option<i64>, fallback: u32) -> u32 {
+    let Some(target) = target.filter(|t| *t > 0) else {
+        return fallback;
+    };
+    (((minutes_read as f64 / target as f64) * 100.0).round() as u32).min(100)
+}
+
 pub fn list_summaries(conn: &Connection, today: NaiveDate) -> DbResult<Vec<GoalSummary>> {
     let records = list(conn)?;
     let year_start = NaiveDate::from_ymd_opt(today.year(), 1, 1).expect("valid year");
@@ -82,6 +105,18 @@ fn summaries_from_records(
         let goal = to_goal(record.clone(), today);
         let streak_info = streak::get_streak_info(conn, record.id, today)?;
         let (done, total, percent, remaining) = goal_progress(record, today, index);
+        let (minutes_read, minutes_this_week, progress_percent) = if record.category == "reading" {
+            let week_from = week_start(today).format("%Y-%m-%d").to_string();
+            let today_iso = today.format("%Y-%m-%d").to_string();
+            let goal_start = parse_date(&record.start_date).unwrap_or(today);
+            let minutes_from = goal_start.format("%Y-%m-%d").to_string();
+            let minutes_read = reading_minutes(conn, record.id, &minutes_from, &today_iso)?;
+            let minutes_this_week = reading_minutes(conn, record.id, &week_from, &today_iso)?;
+            let progress_percent = reading_progress_percent(minutes_read, record.target_minutes_total, percent);
+            (minutes_read, minutes_this_week, progress_percent)
+        } else {
+            (0, 0, percent)
+        };
 
         summaries.push(GoalSummary {
             id: goal.id,
@@ -90,12 +125,16 @@ fn summaries_from_records(
             start_date: goal.start_date,
             end_date: goal.end_date,
             status: goal.status,
+            category: record.category.clone(),
             current_streak: streak_info.current,
             longest_streak: streak_info.longest,
-            progress_percent: percent,
+            progress_percent,
             days_remaining: remaining,
             done_days: done,
             total_days: total,
+            target_minutes_total: record.target_minutes_total,
+            minutes_read,
+            minutes_this_week,
         });
     }
 
@@ -165,6 +204,8 @@ fn build_year_heatmap(today: NaiveDate, records: &[GoalRecord], index: &LogIndex
 
     while day <= today {
         let date = day.format("%Y-%m-%d").to_string();
+        let mut done_count = 0u32;
+        let mut active_count = 0u32;
         let mut any_done = false;
         let mut any_skipped = false;
 
@@ -174,8 +215,12 @@ fn build_year_heatmap(today: NaiveDate, records: &[GoalRecord], index: &LogIndex
             if !in_range(day, gs, ge) {
                 continue;
             }
+            active_count += 1;
             match log_status(index, record.id, &date).as_deref() {
-                Some("done") => any_done = true,
+                Some("done") => {
+                    any_done = true;
+                    done_count += 1;
+                }
                 Some("skipped") => any_skipped = true,
                 _ => {}
             }
@@ -189,7 +234,12 @@ fn build_year_heatmap(today: NaiveDate, records: &[GoalRecord], index: &LogIndex
             None
         };
 
-        cells.push(DayCell { date, status });
+        cells.push(DayCell {
+            date,
+            status,
+            done_count,
+            active_count,
+        });
         day += Duration::days(1);
     }
 
@@ -202,7 +252,10 @@ pub fn build_overview(
     year: i32,
     month: u32,
 ) -> DbResult<OverviewReport> {
-    let records = list(conn)?;
+    let records: Vec<GoalRecord> = list(conn)?
+        .into_iter()
+        .filter(|r| r.category != "reading")
+        .collect();
     let year_start = NaiveDate::from_ymd_opt(today.year(), 1, 1).expect("valid year");
     let from = year_start.format("%Y-%m-%d").to_string();
     let to = today.format("%Y-%m-%d").to_string();
@@ -297,6 +350,8 @@ mod tests {
                 description: None,
                 start_date: "2026-07-01".to_string(),
                 end_date: "2026-07-31".to_string(),
+                category: None,
+                target_minutes_total: None,
             },
         )
         .unwrap();
@@ -308,6 +363,7 @@ mod tests {
                 log_date: "2026-06-28".to_string(),
                 status: "done".to_string(),
                 note: None,
+                duration_minutes: None,
             },
         )
         .unwrap();
@@ -318,6 +374,7 @@ mod tests {
                 log_date: "2026-07-05".to_string(),
                 status: "done".to_string(),
                 note: None,
+                duration_minutes: None,
             },
         )
         .unwrap();

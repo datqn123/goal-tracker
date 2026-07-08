@@ -9,7 +9,11 @@ export async function getLogsForRange(goalId, fromDate, toDate) {
 }
 
 export async function upsertLog(input) {
-  return invoke("upsert_daily_log", { input });
+  const payload = { ...input };
+  if (payload.durationMinutes === undefined) {
+    delete payload.durationMinutes;
+  }
+  return invoke("upsert_daily_log", { input: payload });
 }
 
 export async function deleteLog(goalId, logDate) {

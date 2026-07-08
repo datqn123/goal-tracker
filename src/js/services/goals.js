@@ -8,6 +8,11 @@ export async function listGoalSummaries() {
   return invoke("list_goal_summaries");
 }
 
+export async function listReadingGoalSummaries() {
+  const goals = await listGoalSummaries();
+  return goals.filter((g) => (g.category ?? "general") === "reading");
+}
+
 export async function getGoal(goalId) {
   return invoke("get_goal", { goalId });
 }

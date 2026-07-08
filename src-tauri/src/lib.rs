@@ -10,7 +10,7 @@ use commands::daily_logs::{delete_daily_log, get_daily_logs, get_daily_logs_rang
 use commands::goals::{
     create_goal, delete_goal, get_goal, list_goal_summaries, list_goals, update_goal,
 };
-use commands::reports::{get_goal_report, get_goal_streak, get_overview_report};
+use commands::reports::{get_goal_report, get_goal_streak, get_overview_report, get_reading_overview_report};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -40,6 +40,7 @@ pub fn run() {
             get_goal_streak,
             get_goal_report,
             get_overview_report,
+            get_reading_overview_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
