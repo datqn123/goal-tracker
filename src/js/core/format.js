@@ -20,14 +20,46 @@ export function isoToDisplay(isoDate) {
   return `${d.padStart(2, "0")}/${m.padStart(2, "0")}/${y}`;
 }
 
-export function displayToIso(display) {
-  const match = String(display ?? "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+/**
+ * Chuẩn hoá input ngày hiển thị.
+ *
+ * Nhận:
+ * - "d/m/yyyy", "dd/mm/yyyy" (bắt buộc có "/")
+ * - "ddmmyyyy" (8 chữ số, ví dụ 01012026)
+ *
+ * Trả về:
+ * - { iso: "yyyy-mm-dd", display: "dd/mm/yyyy" } nếu hợp lệ
+ * - null nếu không hợp lệ / thiếu dữ liệu
+ */
+export function normalizeDisplayDate(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+
+  // Chỉ chấp nhận dạng gõ liền đúng 8 chữ số (vd 01012026),
+  // không "lọc số" từ các format khác để tránh nhập mơ hồ như 01-01-2026.
+  if (/^\d{8}$/.test(s)) {
+    const day = Number(s.slice(0, 2));
+    const month = Number(s.slice(2, 4));
+    const year = Number(s.slice(4, 8));
+    if (!isValidDateParts(year, month, day)) return null;
+    const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const display = `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+    return { iso, display };
+  }
+
+  const match = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return null;
   const day = Number(match[1]);
   const month = Number(match[2]);
   const year = Number(match[3]);
   if (!isValidDateParts(year, month, day)) return null;
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const display = `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+  return { iso, display };
+}
+
+export function displayToIso(display) {
+  return normalizeDisplayDate(display)?.iso ?? null;
 }
 
 export function isValidDisplayDate(display) {
