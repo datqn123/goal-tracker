@@ -17,7 +17,9 @@ fn with_sync<T>(
     result: Result<T, crate::db::DbError>,
 ) -> Result<T, String> {
     let value = result.map_err(map_db_error)?;
-    overlay::sync_overlay_visibility(app, conn)?;
+    if let Err(err) = overlay::sync_overlay_visibility(app, conn) {
+        eprintln!("todo overlay sync failed after mutation: {err}");
+    }
     Ok(value)
 }
 

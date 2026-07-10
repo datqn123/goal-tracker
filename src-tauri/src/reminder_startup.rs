@@ -1,9 +1,8 @@
-use chrono::Utc;
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::db::{reminders, settings};
+use crate::db::{dates, reminders, settings};
 use crate::models::settings::ReminderSettings;
 
 pub fn should_send(cfg: &ReminderSettings, today_iso: &str, missed_len: usize) -> bool {
@@ -17,7 +16,7 @@ pub fn should_send(cfg: &ReminderSettings, today_iso: &str, missed_len: usize) -
 }
 
 pub fn run_missed_day_check<R: Runtime>(app: &AppHandle<R>, conn: &Connection) {
-    let today = Utc::now().date_naive();
+    let today = dates::local_today();
     let today_iso = today.format("%Y-%m-%d").to_string();
     let Ok(cfg) = settings::get_reminder_settings(conn) else {
         return;
