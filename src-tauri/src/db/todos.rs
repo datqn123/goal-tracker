@@ -196,10 +196,37 @@ pub fn move_to_status(
         return Err(DbError::Logic("Không thể kéo todo đã hủy".into()));
     }
 
-    tx.execute(
-        "UPDATE todos SET status = ?1, updated_at = ?2 WHERE id = ?3",
-        params![status, now, todo_id],
-    )?;
+    if status == "done" {
+        tx.execute(
+            "UPDATE todos SET status = 'done', completed_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, todo_id],
+        )?;
+        let current: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, state FROM todo_assignments WHERE todo_id = ?1 AND is_current = 1",
+                params![todo_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((assignment_id, state)) = current {
+            if state == "pending" {
+                tx.execute(
+                    "UPDATE todo_assignments SET state = 'done', updated_at = ?1 WHERE id = ?2",
+                    params![now, assignment_id],
+                )?;
+            }
+        }
+    } else if existing_status == "done" {
+        tx.execute(
+            "UPDATE todos SET status = ?1, completed_at = NULL, updated_at = ?2 WHERE id = ?3",
+            params![status, now, todo_id],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE todos SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![status, now, todo_id],
+        )?;
+    }
 
     for &id in ids {
         let row_status: String = tx.query_row(
@@ -310,9 +337,14 @@ pub fn reopen_flow(conn: &Connection, id: i64) -> DbResult<Todo> {
         return Err(DbError::Logic("Chỉ mở lại được todo đã hoàn thành".into()));
     }
     let now = now_rfc3339();
+    let max_order: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(board_sort_order), -1) FROM todos WHERE status = 'backlog'",
+        [],
+        |row| row.get(0),
+    )?;
     tx.execute(
-        "UPDATE todos SET status = 'backlog', completed_at = NULL, updated_at = ?1 WHERE id = ?2",
-        params![now, id],
+        "UPDATE todos SET status = 'backlog', completed_at = NULL, board_sort_order = ?1, updated_at = ?2 WHERE id = ?3",
+        params![max_order + 1, now, id],
     )?;
     tx.execute(
         "UPDATE todo_assignments SET is_current = 0, updated_at = ?1
@@ -551,6 +583,36 @@ mod tests {
 
         complete_flow(&conn, id, "2026-07-10T12:00:00+07:00").unwrap();
         assert_eq!(get_by_id(&conn, id).unwrap().status, "done");
+    }
+
+    #[test]
+    fn move_to_done_sets_completed_at_and_assignment() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let id = insert(
+            &conn,
+            &CreateTodoInput {
+                title: "A".into(),
+                notes: None,
+            },
+        )
+        .unwrap();
+        todo_assignments::schedule(&conn, id, "2026-07-10").unwrap();
+        move_to_status(&conn, id, "done", &[id]).unwrap();
+        let done = get_by_id(&conn, id).unwrap();
+        assert_eq!(done.status, "done");
+        assert!(done.completed_at.is_some());
+        assert_eq!(
+            todo_assignments::get(&conn, id, "2026-07-10")
+                .unwrap()
+                .state,
+            "done"
+        );
+
+        move_to_status(&conn, id, "todo", &[id]).unwrap();
+        let reopened = get_by_id(&conn, id).unwrap();
+        assert_eq!(reopened.status, "todo");
+        assert!(reopened.completed_at.is_none());
     }
 
     #[test]
