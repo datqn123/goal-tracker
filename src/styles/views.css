@@ -788,26 +788,209 @@
 }
 .todo-edit-form { display: grid; gap: 12px; }
 .todo-edit-form__actions { display: flex; justify-content: flex-end; gap: 8px; }
-.todo-dash__stats {
+.todo-dash {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.todo-dash__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.todo-dash__back [data-lucide],
+.todo-dash__priority-action [data-lucide],
+.todo-dash__metric-icon [data-lucide] {
+  width: 16px;
+  height: 16px;
+}
+
+.todo-dash__metrics {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.todo-dash__stat, .todo-dash__streak, .todo-dash__week { padding: 16px; margin-top: 12px; }
-.todo-dash__week-strip {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 8px;
-  margin-top: 12px;
-}
-.todo-dash__day {
-  text-align: center;
-  padding: 8px;
+
+.todo-dash__metric {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 12px;
+  background: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
+}
+
+.todo-dash__metric-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-on-surface-variant);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.todo-dash__metric-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.todo-dash__metric .mini-stat__value {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.todo-dash__grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+}
+
+.todo-dash__panel {
+  padding: 16px;
+  background: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.todo-dash__panel-title {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-on-surface-variant);
+}
+
+.todo-dash__chart-panel {
+  min-width: 0;
+}
+
+.todo-dash__chart-wrap {
+  min-height: 200px;
+  height: 220px;
+  width: 100%;
+}
+
+.todo-dash__chart-wrap canvas {
+  width: 100% !important;
+  max-width: 100%;
+}
+
+.todo-dash__status-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.todo-dash__status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
   background: var(--color-surface-container);
 }
-.todo-dash__day-date { font-size: 11px; color: var(--color-on-surface-variant); }
-.todo-dash__day-val { font-weight: 700; margin-top: 4px; }
+
+.todo-dash__status-row--overload {
+  background: color-mix(in srgb, var(--color-error, #c62828) 12%, var(--color-surface-container));
+  outline: 1px solid color-mix(in srgb, var(--color-error, #c62828) 35%, transparent);
+}
+
+.todo-dash__status-label {
+  font-size: 14px;
+  color: var(--color-on-surface);
+}
+
+.todo-dash__status-count {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--color-on-surface);
+}
+
+.todo-dash__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-on-surface-variant);
+}
+
+.todo-dash__priority-value {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-on-surface);
+}
+
+.todo-dash__priority-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.todo-dash__secondary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.todo-dash__secondary .card--streak-hero {
+  margin: 0;
+}
+
+.todo-dash__time-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.todo-dash__time-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-border);
+}
+
+@media (min-width: 901px) {
+  .todo-dash__grid {
+    grid-template-columns: 1.4fr 1fr;
+  }
+
+  .todo-dash__chart-panel {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (max-width: 900px) {
+  .todo-dash__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .todo-dash__metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .todo-dash__chart-wrap {
+    height: 200px;
+    min-height: 180px;
+  }
+}
 .todo-overlay-body {
   margin: 0;
   background: var(--color-surface);
