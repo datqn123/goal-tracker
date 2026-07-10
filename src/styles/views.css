@@ -506,7 +506,47 @@
   min-width: 240px;
 }
 .todo-board__create .input { flex: 1; }
-.todo-board__tools { display: flex; gap: 8px; }
+.todo-board__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.todo-board__scopes {
+  display: inline-flex;
+  gap: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.todo-board__scope {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface-variant);
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.todo-board__scope + .todo-board__scope {
+  border-left: 1px solid var(--color-border);
+}
+.todo-board__scope--active {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+.todo-board__icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.todo-board__icon-btn--active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.todo-board__kanban-host {
+  min-width: 0;
+}
 .todo-kanban {
   display: flex;
   flex-direction: column;

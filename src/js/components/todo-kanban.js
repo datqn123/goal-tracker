@@ -50,7 +50,7 @@ function notePreview(notes) {
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
 }
 
-function renderCard(todo, { onComplete, onEdit, onDelete }) {
+function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
   const priority = PRIORITY_LABELS[todo.priority] ? todo.priority : "medium";
   const isDone = todo.status === "done";
   const card = el("article", {
@@ -60,7 +60,18 @@ function renderCard(todo, { onComplete, onEdit, onDelete }) {
   });
 
   const actions = [];
-  if (!isDone && typeof onComplete === "function") {
+  if (isDone && typeof onReopen === "function") {
+    actions.push(
+      iconButton({
+        lucide: "rotate-ccw",
+        title: "Mở lại",
+        onClick: (event) => {
+          event.stopPropagation();
+          onReopen(todo);
+        },
+      }),
+    );
+  } else if (!isDone && typeof onComplete === "function") {
     actions.push(
       iconButton({
         lucide: "check",
@@ -139,7 +150,7 @@ function renderCard(todo, { onComplete, onEdit, onDelete }) {
 }
 
 function renderLane(status, todos, handlers) {
-  const { onMove, onComplete, onEdit, onDelete, onCreateInStatus } = handlers;
+  const { onMove, onComplete, onReopen, onEdit, onDelete, onCreateInStatus } = handlers;
   const list = el("div", {
     className: "todo-kanban__list",
     role: "list",
@@ -154,7 +165,7 @@ function renderLane(status, todos, handlers) {
     );
   } else {
     for (const todo of todos) {
-      list.append(renderCard(todo, { onComplete, onEdit, onDelete }));
+      list.append(renderCard(todo, { onComplete, onReopen, onEdit, onDelete }));
     }
   }
 
@@ -238,6 +249,7 @@ function renderLane(status, todos, handlers) {
  *   groups: Record<string, object[]>,
  *   onMove?: (todoId: number, status: string, orderedTodoIds: number[]) => Promise<void> | void,
  *   onComplete?: (todo: object) => void,
+ *   onReopen?: (todo: object) => void,
  *   onEdit?: (todo: object) => void,
  *   onDelete?: (todo: object) => void,
  *   onCreateInStatus?: (status: string) => void,
@@ -247,6 +259,7 @@ export function renderKanbanBoard({
   groups,
   onMove,
   onComplete,
+  onReopen,
   onEdit,
   onDelete,
   onCreateInStatus,
@@ -259,7 +272,7 @@ export function renderKanbanBoard({
     "aria-label": "Cột Kanban",
   });
   const lanesWrap = el("div", { className: "todo-kanban__board" });
-  const handlers = { onMove, onComplete, onEdit, onDelete, onCreateInStatus };
+  const handlers = { onMove, onComplete, onReopen, onEdit, onDelete, onCreateInStatus };
   const lanes = [];
 
   for (const status of KANBAN_STATUSES) {
