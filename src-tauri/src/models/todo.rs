@@ -74,6 +74,15 @@ pub struct TodoDayStat {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TodoStatusCounts {
+    pub backlog: u32,
+    pub todo: u32,
+    pub in_progress: u32,
+    pub done: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TodoOverviewReport {
     pub completed_today: u32,
     pub scheduled_today: u32,
@@ -84,4 +93,8 @@ pub struct TodoOverviewReport {
     pub minutes_this_month: i64,
     pub streak: StreakInfo,
     pub daily_completion_week: Vec<TodoDayStat>,
+    pub open_total: u32,
+    pub in_progress_total: u32,
+    pub high_priority_open: u32,
+    pub status_counts: TodoStatusCounts,
 }
