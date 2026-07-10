@@ -9,11 +9,15 @@ use std::sync::Mutex;
 use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
 
-use commands::daily_logs::{delete_daily_log, get_daily_logs, get_daily_logs_range, upsert_daily_log};
+use commands::daily_logs::{
+    delete_daily_log, get_daily_logs, get_daily_logs_range, upsert_daily_log,
+};
 use commands::goals::{
     create_goal, delete_goal, get_goal, list_goal_summaries, list_goals, update_goal,
 };
-use commands::reports::{get_goal_report, get_goal_streak, get_overview_report, get_reading_overview_report};
+use commands::reports::{
+    get_goal_report, get_goal_streak, get_overview_report, get_reading_overview_report,
+};
 use commands::settings::{get_reminder_settings, set_reminder_settings};
 use commands::todos::{
     add_todo_time, cancel_todo, complete_todo, create_todo, delete_todo, get_overlay_pinned,
@@ -36,7 +40,8 @@ pub fn run() {
             db::schema::init(&conn).map_err(|err| err.to_string())?;
 
             {
-                let cfg = db::settings::get_reminder_settings(&conn).map_err(|err| err.to_string())?;
+                let cfg =
+                    db::settings::get_reminder_settings(&conn).map_err(|err| err.to_string())?;
                 let al = app.autolaunch();
                 let sync_result = if cfg.autostart_enabled {
                     al.enable()

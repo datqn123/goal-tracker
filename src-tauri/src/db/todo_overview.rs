@@ -5,12 +5,7 @@ use crate::db::{dates, todo_streak, todo_time_logs, DbResult};
 use crate::models::report::StreakInfo;
 use crate::models::todo::{TodoDayStat, TodoOverviewReport, TodoStatusCounts};
 
-fn count_assignments(
-    conn: &Connection,
-    from: &str,
-    to: &str,
-    only_done: bool,
-) -> DbResult<u32> {
+fn count_assignments(conn: &Connection, from: &str, to: &str, only_done: bool) -> DbResult<u32> {
     let sql = if only_done {
         "SELECT COUNT(*) FROM todo_assignments
          WHERE schedule_date >= ?1 AND schedule_date <= ?2
@@ -27,20 +22,22 @@ fn count_assignments(
 
 fn day_stat(conn: &Connection, day: NaiveDate) -> DbResult<TodoDayStat> {
     let iso = dates::iso(day);
-    let scheduled: u32 = conn.query_row(
-        "SELECT COUNT(*) FROM todo_assignments
+    let scheduled: u32 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM todo_assignments
          WHERE schedule_date = ?1 AND state != 'cancelled'",
-        params![iso],
-        |row| row.get::<_, i64>(0),
-    )
-    .map(|n| n as u32)?;
-    let completed: u32 = conn.query_row(
-        "SELECT COUNT(*) FROM todo_assignments
+            params![iso],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|n| n as u32)?;
+    let completed: u32 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM todo_assignments
          WHERE schedule_date = ?1 AND state = 'done'",
-        params![iso],
-        |row| row.get::<_, i64>(0),
-    )
-    .map(|n| n as u32)?;
+            params![iso],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|n| n as u32)?;
     Ok(TodoDayStat {
         date: iso,
         scheduled,
@@ -204,8 +201,7 @@ mod tests {
             },
         )
         .unwrap();
-        todos::move_to_status(&conn, in_progress_high, "in_progress", &[in_progress_high])
-            .unwrap();
+        todos::move_to_status(&conn, in_progress_high, "in_progress", &[in_progress_high]).unwrap();
 
         let done_low = todos::insert(
             &conn,

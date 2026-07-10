@@ -54,6 +54,7 @@ export function renderSidebar({
   onSearch,
   onNavOverview,
   onNavReading,
+  onNavTodo,
   onGoalSelect,
   onNewGoal,
   onEdit,
@@ -96,6 +97,14 @@ export function renderSidebar({
     }, [
       el("span", { className: "sidebar__nav-icon", text: "📚" }),
       el("span", { text: "Đọc sách" }),
+    ]),
+    el("button", {
+      className: `sidebar__nav-item${activeNav === "todo" ? " sidebar__nav-item--active" : ""}`,
+      type: "button",
+      onClick: onNavTodo,
+    }, [
+      el("span", { className: "sidebar__nav-icon", text: "☑" }),
+      el("span", { text: "Todo" }),
     ]),
   ]);
 

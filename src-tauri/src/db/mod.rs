@@ -3,9 +3,16 @@ pub mod dates;
 pub mod goals;
 pub mod overview;
 pub mod reading;
+pub mod reminders;
 pub mod reports;
 pub mod schema;
+pub mod settings;
 pub mod streak;
+pub mod todo_assignments;
+pub mod todo_overview;
+pub mod todo_streak;
+pub mod todo_time_logs;
+pub mod todos;
 
 use std::path::Path;
 
@@ -15,6 +22,7 @@ use rusqlite::Connection;
 pub enum DbError {
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
+    Logic(String),
 }
 
 impl From<rusqlite::Error> for DbError {
@@ -34,6 +42,7 @@ impl std::fmt::Display for DbError {
         match self {
             DbError::Sqlite(err) => write!(f, "sqlite error: {err}"),
             DbError::Io(err) => write!(f, "io error: {err}"),
+            DbError::Logic(msg) => write!(f, "{msg}"),
         }
     }
 }

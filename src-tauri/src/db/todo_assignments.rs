@@ -309,9 +309,7 @@ mod tests {
         todos::complete_flow(&conn, id, "2026-07-10T12:00:00+07:00").unwrap();
         todos::delete_or_soft(&conn, id, "2026-07-10").unwrap();
 
-        assert!(list_for_board_date(&conn, "2026-07-10")
-            .unwrap()
-            .is_empty());
+        assert!(list_for_board_date(&conn, "2026-07-10").unwrap().is_empty());
         assert_eq!(get(&conn, id, "2026-07-10").unwrap().state, "done");
     }
 }

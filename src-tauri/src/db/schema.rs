@@ -170,10 +170,16 @@ pub fn init(conn: &Connection) -> DbResult<()> {
     )?;
 
     if !has_column(conn, "goals", "category")? {
-        conn.execute("ALTER TABLE goals ADD COLUMN category TEXT NOT NULL DEFAULT 'general'", [])?;
+        conn.execute(
+            "ALTER TABLE goals ADD COLUMN category TEXT NOT NULL DEFAULT 'general'",
+            [],
+        )?;
     }
     if !has_column(conn, "goals", "target_minutes_total")? {
-        conn.execute("ALTER TABLE goals ADD COLUMN target_minutes_total INTEGER", [])?;
+        conn.execute(
+            "ALTER TABLE goals ADD COLUMN target_minutes_total INTEGER",
+            [],
+        )?;
     }
 
     if is_legacy_todo_schema(conn)? {
@@ -249,10 +255,20 @@ mod tests {
 
         init(&conn).unwrap();
 
-        let rows: Vec<(String, String)> = conn.prepare("SELECT status, priority FROM todos ORDER BY id")
-            .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap().map(Result::unwrap).collect();
-        assert_eq!(rows, vec![("backlog".into(), "medium".into()), ("done".into(), "medium".into())]);
+        let rows: Vec<(String, String)> = conn
+            .prepare("SELECT status, priority FROM todos ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("backlog".into(), "medium".into()),
+                ("done".into(), "medium".into())
+            ]
+        );
     }
 
     #[test]
@@ -289,7 +305,9 @@ mod tests {
         init(&conn).unwrap();
 
         let status: String = conn
-            .query_row("SELECT status FROM todos WHERE id = 1", [], |row| row.get(0))
+            .query_row("SELECT status FROM todos WHERE id = 1", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(status, "backlog");
         let assignment_todo_id: i64 = conn

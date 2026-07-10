@@ -7,5 +7,6 @@ pub fn map_db_error(err: DbError) -> String {
         }
         DbError::Sqlite(e) => format!("Lỗi cơ sở dữ liệu: {e}"),
         DbError::Io(e) => format!("Lỗi đọc/ghi file: {e}"),
+        DbError::Logic(msg) => msg,
     }
 }

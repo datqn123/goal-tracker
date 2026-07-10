@@ -9,6 +9,8 @@ import {
   goalTickPath,
   goalsNewPath,
   goalDashboardPath,
+  todoBoardPath,
+  todoDashboardPath,
 } from "./core/format.js";
 import { register, start, setRouteListener, navigate } from "./core/router.js";
 import { listGoalSummaries, deleteGoal } from "./services/goals.js";
@@ -22,12 +24,15 @@ import { mountOverviewView } from "./views/overview-view.js";
 import { mountReadingBoardView } from "./views/reading-board-view.js";
 import { mountReadingDashboardView } from "./views/reading-dashboard-view.js";
 import { mountReadingCreate } from "./views/reading-create-view.js";
+import { mountTodoBoardView } from "./views/todo-board-view.js";
+import { mountTodoDashboardView } from "./views/todo-dashboard-view.js";
 import { openConfirm } from "./components/confirm-dialog.js";
 import { showError, showSuccess } from "./components/toast.js";
 import { closeModal } from "./components/modal.js";
 import { closeDayPopover } from "./components/day-popover.js";
 import { initTheme } from "./core/theme.js";
 import { renderThemeToggle } from "./components/theme-toggle.js";
+import { openSettingsModal } from "./components/settings-modal.js";
 
 initTheme();
 
@@ -74,6 +79,7 @@ function renderSidebarIntoHost() {
       },
       onNavOverview: () => navigate(overviewPath()),
       onNavReading: () => navigate(readingBoardPath()),
+      onNavTodo: () => navigate(todoBoardPath()),
       onGoalSelect: (id) => {
         shell.activeNav = "goal";
         navigate(goalTickPath(id));
@@ -107,7 +113,7 @@ function renderSidebarIntoHost() {
 
 function mountShell() {
   const root = document.getElementById("app-root");
-  shell.sidebarHost = el("div");
+  shell.sidebarHost = el("div", { className: "sidebar-host" });
   shell.headerToolsEl = el("div", { className: "main__header-tools" });
   shell.headerBodyEl = el("div", { className: "main__header-body" });
   shell.headerEl = el("div", { className: "main__header" }, [
@@ -115,6 +121,17 @@ function mountShell() {
     shell.headerBodyEl,
   ]);
   shell.headerToolsEl.append(renderThemeToggle());
+  shell.headerToolsEl.append(
+    el("button", {
+      className: "btn btn--ghost header-settings-btn",
+      type: "button",
+      title: "Cài đặt",
+      text: "⚙",
+      onClick: () => {
+        openSettingsModal();
+      },
+    }),
+  );
   shell.contentEl = el("div", { className: "main__content" });
 
   root.append(
@@ -175,6 +192,30 @@ register("reading-overview-dashboard", async (_route, isCurrent) => {
   await mountReadingDashboardView(shell.contentEl, shell.headerBodyEl, isCurrent, {
     onBack: () => navigate(readingBoardPath()),
   });
+});
+
+register("todo-board", async (_route, isCurrent) => {
+  closeModal();
+  closeDayPopover();
+  shell.activeGoalId = null;
+  shell.activeNav = "todo";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  clear(shell.headerBodyEl);
+  clear(shell.contentEl);
+  await mountTodoBoardView(shell.contentEl, shell.headerBodyEl, isCurrent);
+});
+
+register("todo-dashboard", async (_route, isCurrent) => {
+  closeModal();
+  closeDayPopover();
+  shell.activeGoalId = null;
+  shell.activeNav = "todo";
+  await refreshSidebar();
+  if (!isCurrent()) return;
+  clear(shell.headerBodyEl);
+  clear(shell.contentEl);
+  await mountTodoDashboardView(shell.contentEl, shell.headerBodyEl, isCurrent);
 });
 
 register("reading-create", async (_route, isCurrent) => {
@@ -273,6 +314,7 @@ setRouteListener((route) => {
   if (route.goalId) shell.activeGoalId = route.goalId;
   if (route.name === "overview") shell.activeNav = "overview";
   if (route.name.startsWith("reading")) shell.activeNav = "reading";
+  if (route.name.startsWith("todo")) shell.activeNav = "todo";
 });
 
 window.addEventListener("unhandledrejection", (e) => {

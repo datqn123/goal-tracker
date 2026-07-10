@@ -179,9 +179,7 @@ pub fn move_to_status(
 ) -> DbResult<Vec<Todo>> {
     validate_status(status)?;
     if !ids.contains(&todo_id) {
-        return Err(DbError::Logic(
-            "Danh sach thu tu thieu todo da keo".into(),
-        ));
+        return Err(DbError::Logic("Danh sach thu tu thieu todo da keo".into()));
     }
 
     let tx = conn.unchecked_transaction()?;
@@ -220,6 +218,11 @@ pub fn move_to_status(
         tx.execute(
             "UPDATE todos SET status = ?1, completed_at = NULL, updated_at = ?2 WHERE id = ?3",
             params![status, now, todo_id],
+        )?;
+        tx.execute(
+            "UPDATE todo_assignments SET is_current = 0, updated_at = ?1
+             WHERE todo_id = ?2 AND is_current = 1",
+            params![now, todo_id],
         )?;
     } else {
         tx.execute(
@@ -613,6 +616,15 @@ mod tests {
         let reopened = get_by_id(&conn, id).unwrap();
         assert_eq!(reopened.status, "todo");
         assert!(reopened.completed_at.is_none());
+        // Dragging out of done clears current assignment like reopen_flow.
+        let still_current: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM todo_assignments WHERE todo_id = ?1 AND is_current = 1",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(still_current, 0);
     }
 
     #[test]

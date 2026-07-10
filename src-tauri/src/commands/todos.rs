@@ -79,11 +79,7 @@ pub fn update_todo(
     input: UpdateTodoInput,
 ) -> Result<Todo, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    with_sync(
-        &app,
-        &conn,
-        todos::update_title_notes(&conn, id, &input),
-    )
+    with_sync(&app, &conn, todos::update_title_notes(&conn, id, &input))
 }
 
 #[tauri::command]
@@ -160,9 +156,10 @@ pub fn reorder_todos(
     input: ReorderTodosInput,
 ) -> Result<Vec<Todo>, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    todo_assignments::reorder(&conn, &input.schedule_date, &input.todo_ids).map_err(map_db_error)?;
-    let list = todo_assignments::list_for_board_date(&conn, &input.schedule_date)
+    todo_assignments::reorder(&conn, &input.schedule_date, &input.todo_ids)
         .map_err(map_db_error)?;
+    let list =
+        todo_assignments::list_for_board_date(&conn, &input.schedule_date).map_err(map_db_error)?;
     overlay::sync_overlay_visibility(&app, &conn)?;
     Ok(list)
 }
@@ -175,14 +172,8 @@ pub fn add_todo_time(
     let conn = state.lock().map_err(|e| e.to_string())?;
     let today = dates::iso(dates::local_today());
     let now = chrono::Local::now().to_rfc3339();
-    todo_time_logs::add_duration(
-        &conn,
-        input.todo_id,
-        &today,
-        input.duration_seconds,
-        &now,
-    )
-    .map_err(map_db_error)
+    todo_time_logs::add_duration(&conn, input.todo_id, &today, input.duration_seconds, &now)
+        .map_err(map_db_error)
 }
 
 #[tauri::command]

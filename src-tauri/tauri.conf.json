@@ -10,11 +10,25 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Goal Tracker",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
         "minHeight": 600
+      },
+      {
+        "label": "todo-overlay",
+        "title": "Todo Today",
+        "url": "overlay.html",
+        "width": 360,
+        "height": 480,
+        "resizable": true,
+        "closable": false,
+        "alwaysOnTop": true,
+        "visible": false,
+        "decorations": true,
+        "skipTaskbar": true
       }
     ],
     "security": {
