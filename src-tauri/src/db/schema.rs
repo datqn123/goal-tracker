@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::DbResult;
 
@@ -12,6 +12,83 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> DbResult<bool> {
         }
     }
     Ok(false)
+}
+
+fn is_legacy_todo_schema(conn: &Connection) -> DbResult<bool> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'todos'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(sql.is_some_and(|s| s.contains("'open'")))
+}
+
+fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
+    conn.pragma_update(None, "foreign_keys", false)?;
+    conn.execute_batch(
+        "
+        CREATE TABLE todos_next (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            notes TEXT,
+            status TEXT NOT NULL CHECK(status IN ('backlog','todo','in_progress','done','cancelled')) DEFAULT 'backlog',
+            priority TEXT NOT NULL CHECK(priority IN ('high','medium','low')) DEFAULT 'medium',
+            board_sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            updated_at TEXT NOT NULL
+        );
+
+        INSERT INTO todos_next (id, title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
+        SELECT
+            id,
+            title,
+            notes,
+            CASE status
+                WHEN 'open' THEN 'backlog'
+                ELSE status
+            END,
+            'medium',
+            0,
+            created_at,
+            completed_at,
+            updated_at
+        FROM todos;
+
+        DROP TABLE todos;
+        ALTER TABLE todos_next RENAME TO todos;
+
+        CREATE INDEX IF NOT EXISTS idx_todos_status_order ON todos(status, board_sort_order);
+        CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority);
+        ",
+    )?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(())
+}
+
+fn ensure_todo_columns_and_indexes(conn: &Connection) -> DbResult<()> {
+    if !has_column(conn, "todos", "priority")? {
+        conn.execute(
+            "ALTER TABLE todos ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'",
+            [],
+        )?;
+        conn.execute("UPDATE todos SET priority = 'medium'", [])?;
+    }
+    if !has_column(conn, "todos", "board_sort_order")? {
+        conn.execute(
+            "ALTER TABLE todos ADD COLUMN board_sort_order INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    conn.execute_batch(
+        "
+        CREATE INDEX IF NOT EXISTS idx_todos_status_order ON todos(status, board_sort_order);
+        CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority);
+        ",
+    )?;
+    Ok(())
 }
 
 pub fn init(conn: &Connection) -> DbResult<()> {
@@ -43,6 +120,49 @@ pub fn init(conn: &Connection) -> DbResult<()> {
 
         CREATE INDEX IF NOT EXISTS idx_daily_logs_goal_id ON daily_logs(goal_id);
         CREATE INDEX IF NOT EXISTS idx_daily_logs_goal_date ON daily_logs(goal_id, log_date);
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            notes TEXT,
+            status TEXT NOT NULL CHECK(status IN ('backlog','todo','in_progress','done','cancelled')) DEFAULT 'backlog',
+            priority TEXT NOT NULL CHECK(priority IN ('high','medium','low')) DEFAULT 'medium',
+            board_sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS todo_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            todo_id INTEGER NOT NULL,
+            schedule_date TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL CHECK(state IN ('pending','done','cancelled')) DEFAULT 'pending',
+            is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0,1)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE,
+            UNIQUE(todo_id, schedule_date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_todo_assignments_date ON todo_assignments(schedule_date);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_todo_one_current
+            ON todo_assignments(todo_id) WHERE is_current = 1;
+
+        CREATE TABLE IF NOT EXISTS todo_time_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            todo_id INTEGER NOT NULL,
+            log_date TEXT NOT NULL,
+            duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK(duration_seconds >= 0),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_todo_time_logs_todo_date ON todo_time_logs(todo_id, log_date);
         ",
     )?;
 
@@ -52,6 +172,14 @@ pub fn init(conn: &Connection) -> DbResult<()> {
     if !has_column(conn, "goals", "target_minutes_total")? {
         conn.execute("ALTER TABLE goals ADD COLUMN target_minutes_total INTEGER", [])?;
     }
+
+    if is_legacy_todo_schema(conn)? {
+        migrate_legacy_todos(conn)?;
+    } else {
+        ensure_todo_columns_and_indexes(conn)?;
+    }
+
+    crate::db::settings::ensure_defaults(conn)?;
     Ok(())
 }
 
@@ -68,12 +196,59 @@ mod tests {
         let table_count: i32 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master
-                 WHERE type = 'table' AND name IN ('goals', 'daily_logs')",
+                 WHERE type = 'table' AND name IN ('goals', 'daily_logs', 'app_settings')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
 
-        assert_eq!(table_count, 2);
+        assert_eq!(table_count, 3);
+    }
+
+    #[test]
+    fn init_creates_todo_tables() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        init(&conn).unwrap();
+        let n: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('todos','todo_assignments','todo_time_logs')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 3);
+        let idx: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index'
+                 AND name='idx_todo_one_current'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1);
+    }
+
+    #[test]
+    fn init_migrates_legacy_todo_statuses_and_priority() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, notes TEXT,
+                status TEXT NOT NULL CHECK(status IN ('open','done','cancelled')),
+                created_at TEXT NOT NULL, completed_at TEXT, updated_at TEXT NOT NULL
+            );
+            INSERT INTO todos VALUES
+              (1, 'Open', NULL, 'open', '2026-07-10T00:00:00+07:00', NULL, '2026-07-10T00:00:00+07:00'),
+              (2, 'Done', NULL, 'done', '2026-07-10T00:00:00+07:00', '2026-07-10T01:00:00+07:00', '2026-07-10T01:00:00+07:00');"
+        ).unwrap();
+
+        init(&conn).unwrap();
+
+        let rows: Vec<(String, String)> = conn.prepare("SELECT status, priority FROM todos ORDER BY id")
+            .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, vec![("backlog".into(), "medium".into()), ("done".into(), "medium".into())]);
     }
 }
