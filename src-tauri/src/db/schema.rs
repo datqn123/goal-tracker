@@ -26,9 +26,11 @@ fn is_legacy_todo_schema(conn: &Connection) -> DbResult<bool> {
 }
 
 fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
+    // FK pragma must stay outside the transaction (SQLite restriction).
     conn.pragma_update(None, "foreign_keys", false)?;
     conn.execute_batch(
         "
+        BEGIN;
         CREATE TABLE todos_next (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
@@ -62,6 +64,7 @@ fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
 
         CREATE INDEX IF NOT EXISTS idx_todos_status_order ON todos(status, board_sort_order);
         CREATE INDEX IF NOT EXISTS idx_todos_priority ON todos(priority);
+        COMMIT;
         ",
     )?;
     conn.pragma_update(None, "foreign_keys", true)?;
@@ -250,5 +253,58 @@ mod tests {
             .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .unwrap().map(Result::unwrap).collect();
         assert_eq!(rows, vec![("backlog".into(), "medium".into()), ("done".into(), "medium".into())]);
+    }
+
+    #[test]
+    fn init_preserves_assignments_across_legacy_todo_rebuild() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, notes TEXT,
+                status TEXT NOT NULL CHECK(status IN ('open','done','cancelled')),
+                created_at TEXT NOT NULL, completed_at TEXT, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE todo_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                todo_id INTEGER NOT NULL,
+                schedule_date TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL CHECK(state IN ('pending','done','cancelled')) DEFAULT 'pending',
+                is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0,1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE,
+                UNIQUE(todo_id, schedule_date)
+            );
+            INSERT INTO todos VALUES
+              (1, 'Open', NULL, 'open', '2026-07-10T00:00:00+07:00', NULL, '2026-07-10T00:00:00+07:00');
+            INSERT INTO todo_assignments VALUES
+              (1, 1, '2026-07-10', 0, 'pending', 1, '2026-07-10T00:00:00+07:00', '2026-07-10T00:00:00+07:00');
+            ",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+
+        let status: String = conn
+            .query_row("SELECT status FROM todos WHERE id = 1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(status, "backlog");
+        let assignment_todo_id: i64 = conn
+            .query_row(
+                "SELECT todo_id FROM todo_assignments WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(assignment_todo_id, 1);
+        let fk_violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(fk_violations, 0);
     }
 }
