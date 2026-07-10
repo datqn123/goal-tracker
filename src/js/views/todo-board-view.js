@@ -149,6 +149,7 @@ export async function mountTodoBoardView(container, headerEl, isCurrent) {
     renderTopbar({
       title: "Todo",
       subtitle: "Bảng Kanban — kéo thả theo trạng thái",
+      searchPlaceholder: "Tìm todo theo tiêu đề hoặc ghi chú...",
       onSearch: (value) => {
         query = value;
         renderBoard();
@@ -270,10 +271,25 @@ export async function mountTodoBoardView(container, headerEl, isCurrent) {
     }
   }
 
+  function expandLaneOrder(status, todoId, visibleOrderedIds) {
+    // When scope/search hides cards, keep them in the lane order after the visible spine
+    // so move_to_status does not drop their board_sort_order relative to the full lane.
+    const othersInLane = allTodos
+      .filter((todo) => todo.status === status && todo.id !== todoId)
+      .sort((a, b) => Number(a.boardSortOrder) - Number(b.boardSortOrder))
+      .map((todo) => todo.id);
+    const ordered = [...visibleOrderedIds];
+    for (const id of othersInLane) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    return ordered;
+  }
+
   const handlers = {
     onMove: async (todoId, status, orderedTodoIds) => {
       try {
-        await moveTodo(todoId, status, orderedTodoIds);
+        const fullOrder = expandLaneOrder(status, todoId, orderedTodoIds);
+        await moveTodo(todoId, status, fullOrder);
         await reload();
       } catch (err) {
         await reload();
