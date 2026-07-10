@@ -489,3 +489,319 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+/* Todo board + overlay */
+.todo-board__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.todo-board__create {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+.todo-board__create .input { flex: 1; }
+.todo-board__tools { display: flex; gap: 8px; }
+.todo-kanban {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.todo-kanban__tabs {
+  display: none;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.todo-kanban__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 8px;
+  background: var(--color-surface-container);
+  color: var(--color-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.todo-kanban__tab:focus-visible,
+.todo-kanban__icon-btn:focus-visible,
+.todo-kanban__card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.todo-kanban__tab--active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+.todo-kanban__tab-count {
+  min-width: 1.25rem;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-surface-container-highest);
+  font-size: 11px;
+  text-align: center;
+}
+.todo-kanban__board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(252px, 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  align-items: start;
+}
+.todo-kanban__lane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 280px;
+  padding: 10px;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 8px;
+  background: var(--color-surface-container);
+}
+.todo-kanban__lane--dragover {
+  outline: 2px dashed var(--color-primary);
+  outline-offset: -2px;
+}
+.todo-kanban__lane--saving {
+  opacity: 0.72;
+  pointer-events: none;
+}
+.todo-kanban__lane-saving {
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+.todo-kanban__lane-saving[hidden] {
+  display: none;
+}
+.todo-kanban__lane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.todo-kanban__lane-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.todo-kanban__lane-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.todo-kanban__lane-count {
+  min-width: 1.25rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-surface-container-highest);
+  font-size: 11px;
+  text-align: center;
+  color: var(--color-on-surface-variant);
+}
+.todo-kanban__status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--color-outline);
+}
+.todo-kanban__status-dot--backlog { background: var(--color-outline); }
+.todo-kanban__status-dot--todo { background: #2563eb; }
+.todo-kanban__status-dot--in_progress { background: #d97706; }
+.todo-kanban__status-dot--done { background: var(--color-primary); }
+.todo-kanban__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+}
+.todo-kanban__empty {
+  margin: 0;
+  padding: 12px 4px;
+  font-size: 12px;
+  color: var(--color-on-surface-variant);
+}
+.todo-kanban__card {
+  position: relative;
+  padding: 10px;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 6px;
+  background: var(--color-surface);
+  cursor: grab;
+  box-shadow: var(--shadow-sm);
+}
+.todo-kanban__card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--color-outline-variant);
+}
+.todo-kanban__card--priority-high::before { background: #e11d48; }
+.todo-kanban__card--priority-medium::before { background: #d97706; }
+.todo-kanban__card--priority-low::before { background: #0d9488; }
+.todo-kanban__card--done { opacity: 0.65; }
+.todo-kanban__card--dragging { opacity: 0.45; }
+.todo-kanban__card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.todo-kanban__card-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.todo-kanban__card-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.todo-kanban__card:hover .todo-kanban__card-actions,
+.todo-kanban__card:focus-within .todo-kanban__card-actions {
+  opacity: 1;
+}
+.todo-kanban__icon-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--color-on-surface-variant);
+}
+.todo-kanban__icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.todo-kanban__icon-btn--danger:hover {
+  color: var(--color-error);
+}
+.todo-kanban__card-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  margin-top: 8px;
+}
+.todo-kanban__priority {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.todo-kanban__priority--high { color: #e11d48; }
+.todo-kanban__priority--medium { color: #d97706; }
+.todo-kanban__priority--low { color: #0d9488; }
+.todo-kanban__schedule {
+  justify-self: end;
+  font-size: 11px;
+  color: var(--color-on-surface-variant);
+}
+.todo-kanban__card-notes {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .todo-kanban__tabs {
+    display: flex;
+  }
+  .todo-kanban__board {
+    grid-auto-flow: row;
+    grid-auto-columns: unset;
+    grid-template-columns: 1fr;
+  }
+  .todo-kanban__lane {
+    display: none;
+    width: 100%;
+  }
+  .todo-kanban__lane--active {
+    display: flex;
+  }
+  .todo-kanban__card-actions {
+    opacity: 1;
+  }
+}
+.todo-edit-form { display: grid; gap: 12px; }
+.todo-edit-form__actions { display: flex; justify-content: flex-end; gap: 8px; }
+.todo-dash__stats {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+.todo-dash__stat, .todo-dash__streak, .todo-dash__week { padding: 16px; margin-top: 12px; }
+.todo-dash__week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.todo-dash__day {
+  text-align: center;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--color-surface-container);
+}
+.todo-dash__day-date { font-size: 11px; color: var(--color-on-surface-variant); }
+.todo-dash__day-val { font-weight: 700; margin-top: 4px; }
+.todo-overlay-body {
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+.todo-overlay { padding: 12px; }
+.todo-overlay__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.todo-overlay__row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.todo-overlay__row--active { border-color: var(--color-primary); }
+.todo-overlay__title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-overlay__timer-display {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+.todo-overlay__empty, .todo-overlay__error {
+  font-size: 13px;
+  color: var(--color-on-surface-variant);
+}
