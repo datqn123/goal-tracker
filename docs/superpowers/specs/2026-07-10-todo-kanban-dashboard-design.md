@@ -1,5 +1,10 @@
 # Todo Kanban and Dashboard Design
 
+> **Đã được thay thế:** Quyết định về việc loại bỏ Backlog, migration trạng thái,
+> thứ tự lane và layout board được quy định bởi
+> `2026-07-11-three-status-vertical-todo-board-design.md`. Khi có mâu thuẫn,
+> dùng đặc tả mới.
+
 ## Purpose
 
 Replace the current date-column Todo Board with a focused Kanban workspace and refresh the Todo Dashboard with the same visual system. The result should make the next action, work in progress, priority, and completion trend readable at a glance.
