@@ -36,6 +36,12 @@ pub fn list_kanban_todos(state: State<'_, Mutex<Connection>>) -> Result<Vec<Todo
 }
 
 #[tauri::command]
+pub fn list_overlay_todos(state: State<'_, Mutex<Connection>>) -> Result<Vec<Todo>, String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    todo_assignments::list_overlay_todos(&conn).map_err(map_db_error)
+}
+
+#[tauri::command]
 pub fn move_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
@@ -186,10 +192,69 @@ pub fn get_todo_overview_report(
     todo_overview::build(&conn, dates::local_today()).map_err(map_db_error)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayPositionDto {
+    pub x: i32,
+    pub y: i32,
+    pub monitor_name: Option<String>,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayPreferencesDto {
+    pub pinned: bool,
+    pub collapsed: bool,
+    pub position: Option<OverlayPositionDto>,
+}
+
+fn preferences_dto(prefs: settings::OverlayPreferences) -> OverlayPreferencesDto {
+    OverlayPreferencesDto {
+        pinned: prefs.pinned,
+        collapsed: prefs.collapsed,
+        position: prefs.position.map(|p| OverlayPositionDto {
+            x: p.x,
+            y: p.y,
+            monitor_name: p.monitor_name,
+            scale_factor: p.scale_factor,
+        }),
+    }
+}
+
 #[tauri::command]
 pub fn get_overlay_pinned(state: State<'_, Mutex<Connection>>) -> Result<bool, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     settings::get_overlay_pinned(&conn).map_err(map_db_error)
+}
+
+#[tauri::command]
+pub fn get_overlay_preferences(
+    state: State<'_, Mutex<Connection>>,
+) -> Result<OverlayPreferencesDto, String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    let prefs = settings::get_overlay_preferences(&conn).map_err(map_db_error)?;
+    Ok(preferences_dto(prefs))
+}
+
+#[tauri::command]
+pub fn set_overlay_collapsed(
+    app: AppHandle,
+    state: State<'_, Mutex<Connection>>,
+    collapsed: bool,
+) -> Result<bool, String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    overlay::apply_collapsed_state(&app, &conn, collapsed)?;
+    Ok(collapsed)
+}
+
+#[tauri::command]
+pub fn save_overlay_position(
+    app: AppHandle,
+    state: State<'_, Mutex<Connection>>,
+) -> Result<(), String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    overlay::save_current_overlay_position(&app, &conn)
 }
 
 #[tauri::command]
@@ -199,7 +264,13 @@ pub fn set_overlay_pinned(
     pinned: bool,
 ) -> Result<bool, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
+    let was_pinned = settings::get_overlay_pinned(&conn).map_err(map_db_error)?;
     settings::set_overlay_pinned(&conn, pinned).map_err(map_db_error)?;
+    if pinned && !was_pinned {
+        if let Err(err) = overlay::restore_overlay_window(&app, &conn) {
+            eprintln!("todo overlay restore failed: {err}");
+        }
+    }
     overlay::sync_overlay_visibility(&app, &conn)?;
     Ok(pinned)
 }
@@ -212,7 +283,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn move_to_status_rejects_cancelled_without_changing_todo() {
+    fn move_to_status_rejects_invalid_destination_without_changing_todo() {
         let conn = open(Path::new(":memory:")).unwrap();
         schema::init(&conn).unwrap();
         let id = todos::insert(
@@ -224,13 +295,15 @@ mod tests {
         )
         .unwrap();
 
-        let err = todos::move_to_status(&conn, id, "cancelled", &[id])
-            .map_err(map_db_error)
-            .unwrap_err();
-        assert!(
-            err.contains("Trạng thái workflow không hợp lệ"),
-            "unexpected error: {err}"
-        );
-        assert_eq!(todos::get_by_id(&conn, id).unwrap().status, "backlog");
+        for invalid_status in ["cancelled", "backlog"] {
+            let err = todos::move_to_status(&conn, id, invalid_status, &[id])
+                .map_err(map_db_error)
+                .unwrap_err();
+            assert!(
+                err.contains("Trạng thái workflow không hợp lệ"),
+                "unexpected error: {err}"
+            );
+            assert_eq!(todos::get_by_id(&conn, id).unwrap().status, "todo");
+        }
     }
 }

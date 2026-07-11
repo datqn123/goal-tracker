@@ -88,7 +88,11 @@ pub fn load_index_for_range(
          WHERE log_date >= ?1 AND log_date <= ?2",
     )?;
     let rows = stmt.query_map(params![from_date, to_date], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
     })?;
 
     let mut index = LogIndex::new();

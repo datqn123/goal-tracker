@@ -67,7 +67,11 @@ pub fn insert(conn: &Connection, input: &CreateGoalInput) -> DbResult<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-pub fn update(conn: &Connection, id: i64, input: &crate::models::goal::UpdateGoalInput) -> DbResult<()> {
+pub fn update(
+    conn: &Connection,
+    id: i64,
+    input: &crate::models::goal::UpdateGoalInput,
+) -> DbResult<()> {
     let existing = get_by_id(conn, id)?;
     let category = input
         .category

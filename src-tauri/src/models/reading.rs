@@ -19,4 +19,3 @@ pub struct ReadingOverviewReport {
     pub streak: StreakInfo,
     pub daily_minutes_week: Vec<ReadingDailyMinutes>,
 }
-

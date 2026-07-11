@@ -14,6 +14,9 @@ const PRIORITY_LABELS = {
   low: "Thấp",
 };
 
+/** HTML5 DnD is unreliable in Tauri WebView2 (forbidden cursor). Use pointer drag. */
+const DRAG_THRESHOLD_PX = 6;
+
 function iconEl(name) {
   return el("i", { "data-lucide": name, "aria-hidden": "true" });
 }
@@ -32,13 +35,14 @@ function iconButton({ lucide, title, onClick, className = "" }) {
   );
 }
 
-function dropIndex(event, list) {
-  const cards = [...list.querySelectorAll("[data-todo-id]:not(.todo-kanban__card--dragging)")];
+function dropIndexAtY(list, clientY, draggingTodoId) {
+  const cards = [...list.querySelectorAll("[data-todo-id]")].filter(
+    (node) => Number(node.dataset.todoId) !== draggingTodoId,
+  );
   if (cards.length === 0) return 0;
-  const y = event.clientY;
   for (let i = 0; i < cards.length; i += 1) {
     const rect = cards[i].getBoundingClientRect();
-    if (y < rect.top + rect.height / 2) return i;
+    if (clientY < rect.top + rect.height / 2) return i;
   }
   return cards.length;
 }
@@ -55,7 +59,6 @@ function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
   const card = el("article", {
     className: `todo-kanban__card todo-kanban__card--priority-${priority}${isDone ? " todo-kanban__card--done" : ""}`,
     "data-todo-id": String(todo.id),
-    draggable: "true",
   });
 
   const actions = [];
@@ -136,20 +139,11 @@ function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
     card.append(el("p", { className: "todo-kanban__card-notes", text: preview }));
   }
 
-  card.addEventListener("dragstart", (event) => {
-    card.classList.add("todo-kanban__card--dragging");
-    event.dataTransfer.setData("text/todo-id", String(todo.id));
-    event.dataTransfer.effectAllowed = "move";
-  });
-  card.addEventListener("dragend", () => {
-    card.classList.remove("todo-kanban__card--dragging");
-  });
-
   return card;
 }
 
 function renderLane(status, todos, handlers) {
-  const { onMove, onComplete, onReopen, onEdit, onDelete, onCreateInStatus } = handlers;
+  const { onComplete, onReopen, onEdit, onDelete, onCreateInStatus } = handlers;
   const list = el("div", {
     className: "todo-kanban__list",
     role: "list",
@@ -202,45 +196,143 @@ function renderLane(status, todos, handlers) {
   });
 
   lane.append(head, saving, list);
+  return lane;
+}
 
-  let dragDepth = 0;
+function attachPointerDrag(board, onMove) {
+  let session = null;
 
-  lane.addEventListener("dragenter", (event) => {
-    event.preventDefault();
-    dragDepth += 1;
-    lane.classList.add("todo-kanban__lane--dragover");
-  });
-  lane.addEventListener("dragleave", () => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) lane.classList.remove("todo-kanban__lane--dragover");
-  });
-  lane.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  });
-  lane.addEventListener("drop", async (event) => {
-    event.preventDefault();
-    dragDepth = 0;
-    lane.classList.remove("todo-kanban__lane--dragover");
-    const todoId = Number(event.dataTransfer.getData("text/todo-id"));
-    if (!Number.isFinite(todoId) || todoId <= 0 || typeof onMove !== "function") return;
+  function clearLaneHighlight() {
+    for (const lane of board.querySelectorAll(".todo-kanban__lane--dragover")) {
+      lane.classList.remove("todo-kanban__lane--dragover");
+    }
+  }
+
+  function laneFromPoint(clientX, clientY) {
+    const stack = document.elementsFromPoint(clientX, clientY);
+    for (const node of stack) {
+      if (!(node instanceof Element)) continue;
+      const lane = node.closest?.(".todo-kanban__lane");
+      if (lane && board.contains(lane)) return lane;
+    }
+    return null;
+  }
+
+  function updateHighlight(clientX, clientY) {
+    clearLaneHighlight();
+    const lane = laneFromPoint(clientX, clientY);
+    if (lane) lane.classList.add("todo-kanban__lane--dragover");
+    return lane;
+  }
+
+  function cleanupGhost() {
+    session?.ghost?.remove();
+    if (session?.card) session.card.classList.remove("todo-kanban__card--dragging");
+  }
+
+  function endSession() {
+    clearLaneHighlight();
+    cleanupGhost();
+    if (session?.pointerId != null && session.card?.hasPointerCapture?.(session.pointerId)) {
+      try {
+        session.card.releasePointerCapture(session.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
+    session = null;
+  }
+
+  async function commitDrop(clientX, clientY) {
+    if (!session?.active || typeof onMove !== "function") {
+      endSession();
+      return;
+    }
+    const todoId = session.todoId;
+    const lane = laneFromPoint(clientX, clientY);
+    endSession();
+    if (!lane) return;
+
+    const status = lane.dataset.status;
+    const list = lane.querySelector(".todo-kanban__list");
+    const saving = lane.querySelector(".todo-kanban__lane-saving");
+    if (!status || !list) return;
 
     const orderedTodoIds = [...list.querySelectorAll("[data-todo-id]")]
       .map((node) => Number(node.dataset.todoId))
       .filter((id) => id !== todoId);
-    orderedTodoIds.splice(dropIndex(event, list), 0, todoId);
+    orderedTodoIds.splice(dropIndexAtY(list, clientY, todoId), 0, todoId);
 
     lane.classList.add("todo-kanban__lane--saving");
-    saving.removeAttribute("hidden");
+    saving?.removeAttribute("hidden");
     try {
       await onMove(todoId, status, orderedTodoIds);
     } finally {
       lane.classList.remove("todo-kanban__lane--saving");
-      saving.setAttribute("hidden", "true");
+      saving?.setAttribute("hidden", "true");
     }
+  }
+
+  board.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if (event.target.closest("button, a, input, textarea, select")) return;
+    const card = event.target.closest(".todo-kanban__card");
+    if (!card || !board.contains(card)) return;
+
+    const todoId = Number(card.dataset.todoId);
+    if (!Number.isFinite(todoId) || todoId <= 0) return;
+
+    session = {
+      pointerId: event.pointerId,
+      todoId,
+      card,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      ghost: null,
+    };
   });
 
-  return lane;
+  board.addEventListener("pointermove", (event) => {
+    if (!session || event.pointerId !== session.pointerId) return;
+    const dx = event.clientX - session.startX;
+    const dy = event.clientY - session.startY;
+    if (!session.active) {
+      if (dx * dx + dy * dy < DRAG_THRESHOLD_PX ** 2) return;
+      session.active = true;
+      session.card.classList.add("todo-kanban__card--dragging");
+      try {
+        session.card.setPointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+      const ghost = session.card.cloneNode(true);
+      ghost.classList.add("todo-kanban__card--ghost");
+      ghost.querySelectorAll("button").forEach((btn) => btn.remove());
+      ghost.style.width = `${session.card.getBoundingClientRect().width}px`;
+      document.body.append(ghost);
+      session.ghost = ghost;
+    }
+
+    if (session.ghost) {
+      session.ghost.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 12}px)`;
+    }
+    updateHighlight(event.clientX, event.clientY);
+  });
+
+  board.addEventListener("pointerup", (event) => {
+    if (!session || event.pointerId !== session.pointerId) return;
+    if (!session.active) {
+      endSession();
+      return;
+    }
+    commitDrop(event.clientX, event.clientY);
+  });
+
+  board.addEventListener("pointercancel", (event) => {
+    if (!session || event.pointerId !== session.pointerId) return;
+    endSession();
+  });
 }
 
 /**
@@ -272,6 +364,7 @@ export function renderKanbanBoard({
   }
 
   board.append(lanesWrap);
+  attachPointerDrag(board, onMove);
 
   queueMicrotask(() => {
     window.lucide?.createIcons?.();

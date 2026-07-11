@@ -1,4 +1,5 @@
 import { el } from "../core/dom.js";
+import { dayBreakdownLabel } from "../core/format.js";
 
 export function renderProgressBar(percent, { showLabel = true } = {}) {
   const clamped = Math.min(100, Math.max(0, percent));
@@ -13,9 +14,20 @@ export function renderProgressBar(percent, { showLabel = true } = {}) {
   return wrap;
 }
 
-const PROGRESS_HINT = "Tính từ ngày bắt đầu đến hôm nay";
+const PROGRESS_HINT = "Cả khoảng mục tiêu";
 
-export function renderHeroProgress({ title, subtitle, percent, done, total, extra, hint = PROGRESS_HINT }) {
+export function renderHeroProgress({
+  title,
+  subtitle,
+  percent,
+  done,
+  total,
+  extra,
+  hint = PROGRESS_HINT,
+  meta,
+  dayBreakdown,
+}) {
+  const metaText = meta ?? `Hoàn thành ${done} / ${total} ngày`;
   return el("div", { className: "hero-card" }, [
     el("div", { className: "hero-card__eyebrow", text: title }),
     subtitle ? el("p", { className: "hero-card__subtitle", text: subtitle }) : null,
@@ -25,11 +37,17 @@ export function renderHeroProgress({ title, subtitle, percent, done, total, extr
       extra ? el("span", { className: "hero-card__extra", text: extra }) : null,
     ]),
     renderProgressBar(percent, { showLabel: false }),
-    el("p", { className: "hero-card__meta", text: `Hoàn thành ${done} / ${total} ngày` }),
+    el("p", { className: "hero-card__meta", text: metaText }),
+    dayBreakdown
+      ? el("p", {
+          className: "hero-card__breakdown",
+          text: dayBreakdownLabel(dayBreakdown),
+        })
+      : null,
   ]);
 }
 
-export function updateHeroProgress(heroEl, { subtitle, percent, done, total, extra }) {
+export function updateHeroProgress(heroEl, { subtitle, percent, done, total, extra, meta, dayBreakdown }) {
   const subtitleEl = heroEl.querySelector(".hero-card__subtitle");
   if (subtitleEl && subtitle != null) subtitleEl.textContent = subtitle;
 
@@ -43,5 +61,18 @@ export function updateHeroProgress(heroEl, { subtitle, percent, done, total, ext
   if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, percent))}%`;
 
   const metaEl = heroEl.querySelector(".hero-card__meta");
-  if (metaEl) metaEl.textContent = `Hoàn thành ${done} / ${total} ngày`;
+  if (metaEl) metaEl.textContent = meta ?? `Hoàn thành ${done} / ${total} ngày`;
+
+  let breakdownEl = heroEl.querySelector(".hero-card__breakdown");
+  if (dayBreakdown) {
+    const text = dayBreakdownLabel(dayBreakdown);
+    if (breakdownEl) {
+      breakdownEl.textContent = text;
+    } else {
+      breakdownEl = el("p", { className: "hero-card__breakdown", text });
+      heroEl.append(breakdownEl);
+    }
+  } else if (breakdownEl) {
+    breakdownEl.remove();
+  }
 }

@@ -24,7 +24,9 @@ pub fn list_goals(state: State<'_, Mutex<Connection>>) -> Result<Vec<Goal>, Stri
 }
 
 #[tauri::command]
-pub fn list_goal_summaries(state: State<'_, Mutex<Connection>>) -> Result<Vec<GoalSummary>, String> {
+pub fn list_goal_summaries(
+    state: State<'_, Mutex<Connection>>,
+) -> Result<Vec<GoalSummary>, String> {
     let conn = state.lock().map_err(|err| err.to_string())?;
     overview::list_summaries(&conn, today()).map_err(map_db_error)
 }

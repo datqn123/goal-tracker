@@ -6,8 +6,8 @@ use tauri::State;
 
 use crate::commands::error::map_db_error;
 use crate::db::{overview, reading, reports, streak};
-use crate::models::reading::ReadingOverviewReport;
 use crate::models::overview::OverviewReport;
+use crate::models::reading::ReadingOverviewReport;
 use crate::models::report::{GoalReport, StreakInfo};
 
 #[tauri::command]
@@ -16,8 +16,8 @@ pub fn get_goal_streak(
     goal_id: i64,
 ) -> Result<StreakInfo, String> {
     let conn = state.lock().map_err(|err| err.to_string())?;
-    let info = streak::get_streak_info(&conn, goal_id, Utc::now().date_naive())
-        .map_err(map_db_error)?;
+    let info =
+        streak::get_streak_info(&conn, goal_id, Utc::now().date_naive()).map_err(map_db_error)?;
     Ok(StreakInfo {
         current: info.current,
         longest: info.longest,

@@ -4,8 +4,8 @@ use chrono::{Duration, NaiveDate};
 
 use rusqlite::Connection;
 
-use crate::db::dates::{in_range, month_bounds};
 use crate::db::daily_logs::get_for_month;
+use crate::db::dates::{in_range, month_bounds};
 use crate::db::goals::get_by_id;
 use crate::db::streak;
 use crate::db::DbResult;
@@ -83,7 +83,11 @@ fn build_heatmap(
         cells.push(DayCell {
             date,
             status: status.clone(),
-            done_count: if status.as_deref() == Some("done") { 1 } else { 0 },
+            done_count: if status.as_deref() == Some("done") {
+                1
+            } else {
+                0
+            },
             active_count: if in_goal { 1 } else { 0 },
         });
         day += Duration::days(1);

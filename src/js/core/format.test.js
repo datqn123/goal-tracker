@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeDisplayDate, displayToIso, isoToDisplay } from "./format.js";
+import {
+  normalizeDisplayDate,
+  displayToIso,
+  isoToDisplay,
+  goalDateRangeLabel,
+  dayBreakdownLabel,
+} from "./format.js";
 
 test("normalizeDisplayDate: dd/mm/yyyy", () => {
   assert.deepEqual(normalizeDisplayDate("01/01/2026"), { iso: "2026-01-01", display: "01/01/2026" });
@@ -27,5 +33,17 @@ test("displayToIso dùng normalization", () => {
 test("isoToDisplay pad đúng", () => {
   assert.equal(isoToDisplay("2026-1-1"), "01/01/2026");
   assert.equal(isoToDisplay("2026-01-01"), "01/01/2026");
+});
+
+test("goalDateRangeLabel", () => {
+  assert.equal(goalDateRangeLabel("2026-07-01", "2026-07-11"), "01/07/2026 – 11/07/2026");
+  assert.equal(goalDateRangeLabel("", "2026-07-11"), "");
+});
+
+test("dayBreakdownLabel", () => {
+  assert.equal(
+    dayBreakdownLabel({ done: 1, missed: 8, future: 2 }),
+    "Hoàn thành 1 · Bỏ lỡ 8 · Còn lại 2",
+  );
 });
 

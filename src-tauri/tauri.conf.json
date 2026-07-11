@@ -23,11 +23,15 @@
         "url": "overlay.html",
         "width": 360,
         "height": 480,
-        "resizable": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
         "closable": false,
         "alwaysOnTop": true,
         "visible": false,
-        "decorations": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
         "skipTaskbar": true
       }
     ],

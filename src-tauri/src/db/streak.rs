@@ -75,7 +75,11 @@ pub fn compute_current_streak(dates: &[NaiveDate], today: NaiveDate) -> u32 {
     streak
 }
 
-pub fn get_streak_info(conn: &Connection, goal_id: i64, today: NaiveDate) -> DbResult<StreakCounts> {
+pub fn get_streak_info(
+    conn: &Connection,
+    goal_id: i64,
+    today: NaiveDate,
+) -> DbResult<StreakCounts> {
     let dates = fetch_done_dates(conn, goal_id)?;
 
     Ok(StreakCounts {

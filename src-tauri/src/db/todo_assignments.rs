@@ -1,9 +1,10 @@
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::db::{todos, DbError, DbResult};
+use crate::db::{dates, todo_time_logs, todos, DbError, DbResult};
 use crate::models::todo::Todo;
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct AssignmentRow {
     pub id: i64,
@@ -40,9 +41,11 @@ fn map_joined_todo(row: &rusqlite::Row<'_>) -> rusqlite::Result<Todo> {
         sort_order: row.get(10)?,
         assignment_state: row.get(11)?,
         is_current: row.get::<_, Option<i64>>(12)?.map(|v| v == 1),
+        today_seconds: None,
     })
 }
 
+#[cfg(test)]
 pub fn get(conn: &Connection, todo_id: i64, schedule_date: &str) -> DbResult<AssignmentRow> {
     conn.query_row(
         "SELECT id, todo_id, schedule_date, sort_order, state, is_current
@@ -184,6 +187,33 @@ pub fn list_overlay_today(conn: &Connection, date: &str) -> DbResult<Vec<Todo>> 
     Ok(out)
 }
 
+pub fn list_overlay_todos(conn: &Connection) -> DbResult<Vec<Todo>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.title, t.notes, t.status, t.priority, t.board_sort_order,
+                t.created_at, t.completed_at, t.updated_at,
+                a.schedule_date, a.sort_order, a.state, a.is_current
+         FROM todos t
+         LEFT JOIN todo_assignments a ON a.todo_id = t.id AND a.is_current = 1
+         WHERE t.status IN ('todo', 'in_progress')
+         ORDER BY CASE t.status
+             WHEN 'todo' THEN 0
+             WHEN 'in_progress' THEN 1
+         END ASC, t.board_sort_order ASC, t.id ASC",
+    )?;
+    let rows = stmt.query_map([], map_joined_todo)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    let today = dates::iso(dates::local_today());
+    for todo in &mut out {
+        todo.today_seconds = Some(todo_time_logs::sum_seconds_for_todo_on_date(
+            conn, todo.id, &today,
+        )?);
+    }
+    Ok(out)
+}
+
 pub fn list_for_board_date(conn: &Connection, date: &str) -> DbResult<Vec<Todo>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.title, t.notes, t.status, t.priority, t.board_sort_order,
@@ -260,6 +290,49 @@ mod tests {
         let list = list_overlay_today(&conn, "2026-07-10").unwrap();
         assert_eq!(list[0].id, b);
         assert_eq!(list[1].id, a);
+    }
+
+    #[test]
+    fn overlay_lists_default_todo_and_in_progress_without_a_schedule() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let todo = todos::insert(
+            &conn,
+            &CreateTodoInput {
+                title: "Todo".into(),
+                notes: None,
+            },
+        )
+        .unwrap();
+        let in_progress = todos::insert(
+            &conn,
+            &CreateTodoInput {
+                title: "In progress".into(),
+                notes: None,
+            },
+        )
+        .unwrap();
+
+        todos::move_to_status(&conn, in_progress, "in_progress", &[in_progress]).unwrap();
+
+        let mut overlay = list_overlay_todos(&conn).unwrap();
+        assert_eq!(
+            overlay.iter().map(|item| item.id).collect::<Vec<_>>(),
+            vec![todo, in_progress]
+        );
+        assert_eq!(overlay[0].today_seconds, Some(0));
+
+        crate::db::todo_time_logs::add_duration(
+            &conn,
+            todo,
+            &crate::db::dates::iso(crate::db::dates::local_today()),
+            45,
+            "2026-07-11T12:00:00+07:00",
+        )
+        .unwrap();
+        overlay = list_overlay_todos(&conn).unwrap();
+        let logged = overlay.iter().find(|item| item.id == todo).unwrap();
+        assert_eq!(logged.today_seconds, Some(45));
     }
 
     #[test]

@@ -1,5 +1,16 @@
 import { el, clear, replaceElement } from "../core/dom.js";
-import { currentYearMonth, daysRemainingLabel, todayIso, weekStripBounds, monthBounds, mergeDateRanges, countWeekProgress, goalDashboardPath } from "../core/format.js";
+import {
+  currentYearMonth,
+  daysRemainingLabel,
+  dayBreakdownLabel,
+  goalDateRangeLabel,
+  todayIso,
+  weekStripBounds,
+  monthBounds,
+  mergeDateRanges,
+  countWeekProgress,
+  goalDashboardPath,
+} from "../core/format.js";
 import { navigate } from "../core/router.js";
 import { getLogsForRange, upsertLog, deleteLog } from "../services/dailyLogs.js";
 import { renderGoalTabs } from "../components/goal-tabs.js";
@@ -19,6 +30,13 @@ export async function mountTickView(container, headerEl, goalId, isCurrent, goal
   const dashboardPath = options.dashboardPath ?? goalDashboardPath;
   const isReading = (goal) => (goal?.category ?? "general") === "reading";
 
+  const dayMeta = (g) =>
+    dayBreakdownLabel({
+      done: g.doneDays ?? 0,
+      missed: g.missedDays ?? 0,
+      future: g.futureDays ?? 0,
+    });
+
   const heroForGoal = (g) => {
     if (isReading(g) && g.targetMinutesTotal) {
       return {
@@ -28,15 +46,24 @@ export async function mountTickView(container, headerEl, goalId, isCurrent, goal
         done: g.minutesRead ?? 0,
         total: g.targetMinutesTotal,
         extra: `${g.minutesThisWeek ?? 0} phút tuần này`,
+        hint: null,
+        meta: `${g.minutesRead ?? 0} / ${g.targetMinutesTotal} phút`,
+        dayBreakdown: {
+          done: g.doneDays ?? 0,
+          missed: g.missedDays ?? 0,
+          future: g.futureDays ?? 0,
+        },
       };
     }
     return {
       title: isReading(g) ? "TIẾN ĐỘ ĐỌC" : "TIẾN ĐỘ MỤC TIÊU",
-      subtitle: `${g.doneDays} / ${g.totalDays} ngày hoàn thành`,
-      percent: g.progressPercent,
-      done: g.doneDays,
-      total: g.totalDays,
-      extra: daysRemainingLabel(g.daysRemaining),
+      subtitle: `${g.doneDays ?? 0} / ${g.totalDays ?? 0} ngày`,
+      percent: g.progressPercent ?? 0,
+      done: g.doneDays ?? 0,
+      total: g.totalDays ?? 0,
+      extra: daysRemainingLabel(g.daysRemaining ?? 0),
+      hint: "Cả khoảng mục tiêu",
+      meta: dayMeta(g),
     };
   };
   let { year, month } = currentYearMonth();
@@ -83,7 +110,7 @@ export async function mountTickView(container, headerEl, goalId, isCurrent, goal
     clear(headerEl);
     headerEl.append(renderTopbar({
       title: goal.title,
-      subtitle: goal.description || daysRemainingLabel(goal.daysRemaining),
+      subtitle: goalDateRangeLabel(goal.startDate, goal.endDate),
     }));
 
     headerEl.append(renderGoalTabs({

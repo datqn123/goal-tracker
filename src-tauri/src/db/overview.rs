@@ -13,10 +13,7 @@ use crate::models::overview::{GoalOverviewCard, GoalSummary, OverviewReport};
 use crate::models::report::{DayCell, StreakInfo, WeekStat};
 
 fn log_is_done(index: &LogIndex, goal_id: i64, date: &str) -> bool {
-    index
-        .get(&(goal_id, date.to_string()))
-        .map(|s| s.as_str())
-        == Some("done")
+    index.get(&(goal_id, date.to_string())).map(|s| s.as_str()) == Some("done")
 }
 
 fn log_status(index: &LogIndex, goal_id: i64, date: &str) -> Option<String> {
@@ -27,18 +24,18 @@ fn goal_progress(
     record: &GoalRecord,
     today: NaiveDate,
     index: &LogIndex,
-) -> (u32, u32, u32, i32) {
+) -> (u32, u32, u32, u32, u32, i32) {
+    // (done, total, missed, future, percent, remaining)
     let start = parse_date(&record.start_date).unwrap_or(today);
     let end = parse_date(&record.end_date).unwrap_or(today);
-    let effective_end = end.min(today);
-    let total = if effective_end >= start {
-        days_in_range(start, effective_end)
+    let total = if end >= start {
+        days_in_range(start, end)
     } else {
         0
     };
 
     let start_str = start.format("%Y-%m-%d").to_string();
-    let end_str = effective_end.format("%Y-%m-%d").to_string();
+    let end_str = end.format("%Y-%m-%d").to_string();
     let done = if total == 0 {
         0
     } else {
@@ -53,13 +50,39 @@ fn goal_progress(
             .count() as u32
     };
 
+    let (missed, future) = if total == 0 {
+        (0, 0)
+    } else if today < start {
+        (0, total)
+    } else {
+        let elapsed_end = end.min(today);
+        let elapsed = days_in_range(start, elapsed_end);
+        let elapsed_end_str = elapsed_end.format("%Y-%m-%d").to_string();
+        let done_in_elapsed = index
+            .iter()
+            .filter(|((gid, date), status)| {
+                *gid == record.id
+                    && *status == "done"
+                    && date.as_str() >= start_str.as_str()
+                    && date.as_str() <= elapsed_end_str.as_str()
+            })
+            .count() as u32;
+        let missed = elapsed.saturating_sub(done_in_elapsed);
+        let future = if today >= end {
+            0
+        } else {
+            days_in_range(today + Duration::days(1), end)
+        };
+        (missed, future)
+    };
+
     let percent = if total == 0 {
         0
     } else {
         ((done as f64 / total as f64) * 100.0).round() as u32
     };
     let remaining = days_remaining(&record.end_date, today);
-    (done, total, percent.min(100), remaining)
+    (done, total, missed, future, percent.min(100), remaining)
 }
 
 fn week_start(today: NaiveDate) -> NaiveDate {
@@ -104,7 +127,7 @@ fn summaries_from_records(
     for record in records {
         let goal = to_goal(record.clone(), today);
         let streak_info = streak::get_streak_info(conn, record.id, today)?;
-        let (done, total, percent, remaining) = goal_progress(record, today, index);
+        let (done, total, missed, future, percent, remaining) = goal_progress(record, today, index);
         let (minutes_read, minutes_this_week, progress_percent) = if record.category == "reading" {
             let week_from = week_start(today).format("%Y-%m-%d").to_string();
             let today_iso = today.format("%Y-%m-%d").to_string();
@@ -112,7 +135,8 @@ fn summaries_from_records(
             let minutes_from = goal_start.format("%Y-%m-%d").to_string();
             let minutes_read = reading_minutes(conn, record.id, &minutes_from, &today_iso)?;
             let minutes_this_week = reading_minutes(conn, record.id, &week_from, &today_iso)?;
-            let progress_percent = reading_progress_percent(minutes_read, record.target_minutes_total, percent);
+            let progress_percent =
+                reading_progress_percent(minutes_read, record.target_minutes_total, percent);
             (minutes_read, minutes_this_week, progress_percent)
         } else {
             (0, 0, percent)
@@ -132,6 +156,8 @@ fn summaries_from_records(
             days_remaining: remaining,
             done_days: done,
             total_days: total,
+            missed_days: missed,
+            future_days: future,
             target_minutes_total: record.target_minutes_total,
             minutes_read,
             minutes_this_week,
@@ -339,49 +365,98 @@ mod tests {
     use crate::models::daily_log::UpsertDailyLogInput;
     use crate::models::goal::CreateGoalInput;
 
-    #[test]
-    fn progress_counts_only_logs_in_goal_range() {
-        let conn = open(std::path::Path::new(":memory:")).unwrap();
-        schema::init(&conn).unwrap();
-        let goal_id = goals::insert(
-            &conn,
+    fn insert_goal(conn: &Connection, start: &str, end: &str) -> i64 {
+        goals::insert(
+            conn,
             &CreateGoalInput {
                 title: "Test".to_string(),
                 description: None,
-                start_date: "2026-07-01".to_string(),
-                end_date: "2026-07-31".to_string(),
+                start_date: start.to_string(),
+                end_date: end.to_string(),
                 category: None,
                 target_minutes_total: None,
             },
         )
-        .unwrap();
+        .unwrap()
+    }
 
+    fn upsert_done(conn: &Connection, goal_id: i64, log_date: &str) {
         upsert(
-            &conn,
+            conn,
             &UpsertDailyLogInput {
                 goal_id,
-                log_date: "2026-06-28".to_string(),
+                log_date: log_date.to_string(),
                 status: "done".to_string(),
                 note: None,
                 duration_minutes: None,
             },
         )
         .unwrap();
-        upsert(
-            &conn,
-            &UpsertDailyLogInput {
-                goal_id,
-                log_date: "2026-07-05".to_string(),
-                status: "done".to_string(),
-                note: None,
-                duration_minutes: None,
-            },
-        )
-        .unwrap();
+    }
+
+    #[test]
+    fn progress_counts_only_logs_in_goal_range() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let goal_id = insert_goal(&conn, "2026-07-01", "2026-07-31");
+
+        upsert_done(&conn, goal_id, "2026-06-28");
+        upsert_done(&conn, goal_id, "2026-07-05");
 
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
         let summaries = list_summaries(&conn, today).unwrap();
         assert_eq!(summaries[0].done_days, 1);
-        assert_eq!(summaries[0].total_days, 10);
+        assert_eq!(summaries[0].total_days, 31);
+        assert_eq!(summaries[0].missed_days, 9);
+        assert_eq!(summaries[0].future_days, 21);
+        assert_eq!(summaries[0].progress_percent, 3);
+    }
+
+    #[test]
+    fn progress_full_cycle_example_july_1_to_11() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let goal_id = insert_goal(&conn, "2026-07-01", "2026-07-11");
+        upsert_done(&conn, goal_id, "2026-07-05");
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 9).unwrap();
+        let summaries = list_summaries(&conn, today).unwrap();
+        assert_eq!(summaries[0].total_days, 11);
+        assert_eq!(summaries[0].done_days, 1);
+        assert_eq!(summaries[0].missed_days, 8);
+        assert_eq!(summaries[0].future_days, 2);
+        assert_eq!(summaries[0].progress_percent, 9);
+    }
+
+    #[test]
+    fn progress_before_start_all_future() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        insert_goal(&conn, "2026-07-10", "2026-07-20");
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+        let summaries = list_summaries(&conn, today).unwrap();
+        assert_eq!(summaries[0].total_days, 11);
+        assert_eq!(summaries[0].done_days, 0);
+        assert_eq!(summaries[0].missed_days, 0);
+        assert_eq!(summaries[0].future_days, 11);
+        assert_eq!(summaries[0].progress_percent, 0);
+    }
+
+    #[test]
+    fn progress_after_end_no_future() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let goal_id = insert_goal(&conn, "2026-07-01", "2026-07-05");
+        upsert_done(&conn, goal_id, "2026-07-02");
+        upsert_done(&conn, goal_id, "2026-07-03");
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let summaries = list_summaries(&conn, today).unwrap();
+        assert_eq!(summaries[0].total_days, 5);
+        assert_eq!(summaries[0].done_days, 2);
+        assert_eq!(summaries[0].missed_days, 3);
+        assert_eq!(summaries[0].future_days, 0);
+        assert_eq!(summaries[0].progress_percent, 40);
     }
 }

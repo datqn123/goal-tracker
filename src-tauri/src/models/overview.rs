@@ -18,6 +18,8 @@ pub struct GoalSummary {
     pub days_remaining: i32,
     pub done_days: u32,
     pub total_days: u32,
+    pub missed_days: u32,
+    pub future_days: u32,
     pub target_minutes_total: Option<i64>,
     pub minutes_read: i64,
     pub minutes_this_week: i64,

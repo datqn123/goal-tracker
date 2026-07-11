@@ -5,16 +5,25 @@
   background: var(--color-surface);
 }
 
+.sidebar-host {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-self: stretch;
+  min-height: 0;
+}
+
 .sidebar {
   width: 280px;
-  flex-shrink: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   background: var(--color-surface-container-lowest);
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   padding: 20px 16px;
   gap: 12px;
-  min-height: 0;
 }
 
 .sidebar__brand-block {
@@ -128,6 +137,9 @@
   top: 20px;
   right: var(--margin-page);
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .main__header-body {

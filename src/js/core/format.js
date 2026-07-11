@@ -80,6 +80,15 @@ export function formatDateVi(isoDate) {
   return isoToDisplay(isoDate);
 }
 
+export function goalDateRangeLabel(startIso, endIso) {
+  if (!startIso || !endIso) return "";
+  return `${formatDateVi(startIso)} – ${formatDateVi(endIso)}`;
+}
+
+export function dayBreakdownLabel({ done = 0, missed = 0, future = 0 } = {}) {
+  return `Hoàn thành ${done} · Bỏ lỡ ${missed} · Còn lại ${future}`;
+}
+
 export function formatDateShort(isoDate) {
   const [, m, d] = isoDate.split("-").map(Number);
   return `${d}/${m}`;
@@ -117,6 +126,8 @@ export function parseRoute(hash) {
   if (parts[0] === "reading" && parts[1] === "book" && parts[2] && parts[3]) {
     return { name: `reading-book-${parts[3]}`, goalId: Number(parts[2]) };
   }
+  if (parts[0] === "todos" && parts[1] === "dashboard") return { name: "todo-dashboard" };
+  if (parts[0] === "todos") return { name: "todo-board" };
   if (parts[0] === "goals" && parts[1] === "new") return { name: "goal-create" };
   if (parts[0] === "goal" && parts[1] && parts[2]) {
     return { name: parts[2], goalId: Number(parts[1]) };
@@ -134,6 +145,8 @@ export function readingBookDashboardPath(id) { return `#/reading/book/${id}/dash
 export function goalTickPath(id) { return `#/goal/${id}/tick`; }
 export function goalDashboardPath(id) { return `#/goal/${id}/dashboard`; }
 export function goalsNewPath() { return "#/goals/new"; }
+export function todoBoardPath() { return "#/todos"; }
+export function todoDashboardPath() { return "#/todos/dashboard"; }
 
 export function daysRemainingLabel(days) {
   if (days < 0) return "Đã kết thúc";

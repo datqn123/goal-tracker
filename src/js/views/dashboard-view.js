@@ -1,5 +1,11 @@
 import { el, clear, replaceElement } from "../core/dom.js";
-import { currentYearMonth, daysRemainingLabel, goalTickPath } from "../core/format.js";
+import {
+  currentYearMonth,
+  daysRemainingLabel,
+  dayBreakdownLabel,
+  goalDateRangeLabel,
+  goalTickPath,
+} from "../core/format.js";
 import { navigate } from "../core/router.js";
 import { listGoalSummaries } from "../services/goals.js";
 import { getGoalReport } from "../services/reports.js";
@@ -17,6 +23,13 @@ export async function mountDashboardView(container, headerEl, goalId, isCurrent,
   const tickPath = options.tickPath ?? goalTickPath;
   const isReading = (goal) => (goal?.category ?? "general") === "reading";
 
+  const dayMeta = (g) =>
+    dayBreakdownLabel({
+      done: g.doneDays ?? 0,
+      missed: g.missedDays ?? 0,
+      future: g.futureDays ?? 0,
+    });
+
   const heroForGoal = (g) => {
     if (isReading(g) && g.targetMinutesTotal) {
       return {
@@ -26,15 +39,24 @@ export async function mountDashboardView(container, headerEl, goalId, isCurrent,
         done: g.minutesRead ?? 0,
         total: g.targetMinutesTotal,
         extra: `${g.minutesThisWeek ?? 0} phút tuần này`,
+        hint: null,
+        meta: `${g.minutesRead ?? 0} / ${g.targetMinutesTotal} phút`,
+        dayBreakdown: {
+          done: g.doneDays ?? 0,
+          missed: g.missedDays ?? 0,
+          future: g.futureDays ?? 0,
+        },
       };
     }
     return {
       title: isReading(g) ? "TIẾN ĐỘ ĐỌC" : "TIẾN ĐỘ MỤC TIÊU",
-      subtitle: `${g.doneDays ?? 0} / ${g.totalDays ?? 0} ngày hoàn thành`,
+      subtitle: `${g.doneDays ?? 0} / ${g.totalDays ?? 0} ngày`,
       percent: g.progressPercent ?? 0,
       done: g.doneDays ?? 0,
       total: g.totalDays ?? 0,
       extra: daysRemainingLabel(g.daysRemaining ?? 0),
+      hint: "Cả khoảng mục tiêu",
+      meta: dayMeta(g),
     };
   };
 
@@ -53,7 +75,7 @@ export async function mountDashboardView(container, headerEl, goalId, isCurrent,
     clear(headerEl);
     headerEl.append(renderTopbar({
       title: goal.title,
-      subtitle: isReading(goal) ? "Báo cáo chi tiết sách" : "Báo cáo chi tiết mục tiêu",
+      subtitle: goalDateRangeLabel(goal.startDate, goal.endDate),
     }));
 
     headerEl.append(renderGoalTabs({

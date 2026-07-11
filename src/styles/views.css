@@ -652,6 +652,24 @@
   background: var(--color-surface);
   cursor: grab;
   box-shadow: var(--shadow-sm);
+  user-select: none;
+  touch-action: none;
+}
+.todo-kanban__card:active {
+  cursor: grabbing;
+}
+.todo-kanban__card * {
+  -webkit-user-drag: none;
+}
+.todo-kanban__card--ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: var(--shadow-lg);
 }
 .todo-kanban__card::before {
   content: "";

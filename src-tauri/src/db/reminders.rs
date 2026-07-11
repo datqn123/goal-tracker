@@ -7,7 +7,6 @@ use crate::models::goal::parse_date;
 
 #[derive(Debug, Clone)]
 pub struct MissedGoal {
-    pub id: i64,
     pub title: String,
 }
 
@@ -35,10 +34,7 @@ pub fn list_missed_yesterday(conn: &Connection, today: NaiveDate) -> DbResult<Ve
             .unwrap_or(false);
 
         if !done {
-            out.push(MissedGoal {
-                id: r.id,
-                title: r.title,
-            });
+            out.push(MissedGoal { title: r.title });
         }
     }
 
@@ -145,21 +141,14 @@ mod tests {
         assert_eq!(toast_body(&[]), "");
         assert_eq!(
             toast_body(&[MissedGoal {
-                id: 1,
                 title: "JLPT".into()
             }]),
             "Hôm qua bạn chưa hoàn thành: JLPT"
         );
         assert_eq!(
             toast_body(&[
-                MissedGoal {
-                    id: 1,
-                    title: "A".into()
-                },
-                MissedGoal {
-                    id: 2,
-                    title: "B".into()
-                }
+                MissedGoal { title: "A".into() },
+                MissedGoal { title: "B".into() }
             ]),
             "Hôm qua còn 2 mục tiêu chưa hoàn thành"
         );
