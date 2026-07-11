@@ -9,12 +9,12 @@ fn now_rfc3339() -> String {
 }
 
 fn is_active_status(status: &str) -> bool {
-    matches!(status, "backlog" | "todo" | "in_progress")
+    matches!(status, "todo" | "in_progress")
 }
 
 pub fn validate_status(status: &str) -> DbResult<()> {
     match status {
-        "backlog" | "todo" | "in_progress" | "done" => Ok(()),
+        "todo" | "in_progress" | "done" => Ok(()),
         _ => Err(DbError::Logic("Trạng thái workflow không hợp lệ".into())),
     }
 }
@@ -55,6 +55,7 @@ fn map_todo_row(
         sort_order,
         assignment_state,
         is_current: is_current.map(|v| v == 1),
+        today_seconds: None,
     }
 }
 
@@ -87,14 +88,14 @@ pub fn insert(conn: &Connection, input: &CreateTodoInput) -> DbResult<i64> {
     }
     let now = now_rfc3339();
     let max_order: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(board_sort_order), -1) FROM todos WHERE status = 'backlog'",
+        "SELECT COALESCE(MAX(board_sort_order), -1) FROM todos WHERE status = 'todo'",
         [],
         |row| row.get(0),
     )?;
     let board_sort_order = max_order + 1;
     conn.execute(
         "INSERT INTO todos (title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
-         VALUES (?1, ?2, 'backlog', 'medium', ?3, ?4, NULL, ?4)",
+         VALUES (?1, ?2, 'todo', 'medium', ?3, ?4, NULL, ?4)",
         params![title, input.notes, board_sort_order, now],
     )?;
     Ok(conn.last_insert_rowid())
@@ -119,7 +120,7 @@ pub fn list_inbox(conn: &Connection) -> DbResult<Vec<Todo>> {
         "SELECT t.id, t.title, t.notes, t.status, t.priority, t.board_sort_order,
                 t.created_at, t.completed_at, t.updated_at
          FROM todos t
-         WHERE t.status IN ('backlog', 'todo', 'in_progress')
+         WHERE t.status IN ('todo', 'in_progress')
            AND NOT EXISTS (
              SELECT 1 FROM todo_assignments a WHERE a.todo_id = t.id AND a.is_current = 1
            )
@@ -156,11 +157,10 @@ pub fn list_kanban(conn: &Connection) -> DbResult<Vec<Todo>> {
          LEFT JOIN todo_assignments a ON a.todo_id = t.id AND a.is_current = 1
          WHERE t.status != 'cancelled'
          ORDER BY CASE t.status
-             WHEN 'backlog' THEN 0
-             WHEN 'todo' THEN 1
-             WHEN 'in_progress' THEN 2
-             WHEN 'done' THEN 3
-             ELSE 4
+             WHEN 'todo' THEN 0
+             WHEN 'in_progress' THEN 1
+             WHEN 'done' THEN 2
+             ELSE 3
          END ASC, t.board_sort_order ASC, t.id ASC"
     ))?;
     let rows = stmt.query_map([], map_joined_select_row)?;
@@ -300,7 +300,7 @@ pub fn complete_flow(conn: &Connection, id: i64, now: &str) -> DbResult<Todo> {
     )?;
     if status == "cancelled" || status == "done" {
         return Err(DbError::Logic(
-            "Chỉ hoàn thành được todo đang mở (backlog/todo/in_progress)".into(),
+            "Chỉ hoàn thành được todo đang mở (todo/in_progress)".into(),
         ));
     }
     let current: Option<(i64, String)> = tx
@@ -341,12 +341,12 @@ pub fn reopen_flow(conn: &Connection, id: i64) -> DbResult<Todo> {
     }
     let now = now_rfc3339();
     let max_order: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(board_sort_order), -1) FROM todos WHERE status = 'backlog'",
+        "SELECT COALESCE(MAX(board_sort_order), -1) FROM todos WHERE status = 'todo'",
         [],
         |row| row.get(0),
     )?;
     tx.execute(
-        "UPDATE todos SET status = 'backlog', completed_at = NULL, board_sort_order = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE todos SET status = 'todo', completed_at = NULL, board_sort_order = ?1, updated_at = ?2 WHERE id = ?3",
         params![max_order + 1, now, id],
     )?;
     tx.execute(
@@ -434,15 +434,6 @@ pub fn delete_or_soft(conn: &Connection, id: i64, today_iso: &str) -> DbResult<(
         // Soft-deleted/cancelled is already hidden; keep historical rows intact.
         Ok(())
     }
-}
-
-pub fn assignment_count(conn: &Connection, todo_id: i64) -> DbResult<i64> {
-    conn.query_row(
-        "SELECT COUNT(*) FROM todo_assignments WHERE todo_id = ?1",
-        params![todo_id],
-        |row| row.get(0),
-    )
-    .map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -578,7 +569,7 @@ mod tests {
         )
         .unwrap();
         let inserted = get_by_id(&conn, id).unwrap();
-        assert_eq!(inserted.status, "backlog");
+        assert_eq!(inserted.status, "todo");
         assert_eq!(inserted.priority, "medium");
 
         move_to_status(&conn, id, "in_progress", &[id]).unwrap();
@@ -652,9 +643,11 @@ mod tests {
         .unwrap_err();
         assert!(matches!(priority_err, DbError::Logic(_)));
 
-        let status_err = move_to_status(&conn, id, "cancelled", &[id]).unwrap_err();
-        assert!(matches!(status_err, DbError::Logic(_)));
-        assert_eq!(get_by_id(&conn, id).unwrap().status, "backlog");
+        for invalid_status in ["cancelled", "backlog"] {
+            let status_err = move_to_status(&conn, id, invalid_status, &[id]).unwrap_err();
+            assert!(matches!(status_err, DbError::Logic(_)));
+            assert_eq!(get_by_id(&conn, id).unwrap().status, "todo");
+        }
     }
 
     #[test]
@@ -747,7 +740,7 @@ mod tests {
 
         let reopened = reopen_flow(&conn, id).unwrap();
 
-        assert_eq!(reopened.status, "backlog");
+        assert_eq!(reopened.status, "todo");
         assert_eq!(reopened.is_current, None);
         assert_eq!(
             todo_assignments::get(&conn, id, "2026-07-10")

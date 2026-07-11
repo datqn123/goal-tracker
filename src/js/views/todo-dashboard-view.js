@@ -7,7 +7,6 @@ import { renderStreakHero } from "../components/streak-display.js";
 import { getTodoOverviewReport } from "../services/todos.js";
 
 const STATUS_ROWS = [
-  { key: "backlog", label: "Backlog" },
   { key: "todo", label: "Cần làm" },
   { key: "inProgress", label: "Đang làm" },
   { key: "done", label: "Hoàn thành" },
@@ -83,8 +82,7 @@ function metricCard(label, value, lucide) {
 
 function workflowPanel(statusCounts) {
   const counts = statusCounts ?? {};
-  const openTotal =
-    (counts.backlog ?? 0) + (counts.todo ?? 0) + (counts.inProgress ?? 0);
+  const openTotal = (counts.todo ?? 0) + (counts.inProgress ?? 0);
   const inProgress = counts.inProgress ?? 0;
   const overload = openTotal > 0 && inProgress >= Math.max(3, Math.ceil(openTotal * 0.5));
 

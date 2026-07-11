@@ -1,4 +1,4 @@
-export const KANBAN_STATUSES = ["backlog", "todo", "in_progress", "done"];
+export const KANBAN_STATUSES = ["todo", "in_progress", "done"];
 
 function addDaysIso(iso, delta) {
   const d = new Date(`${iso}T12:00:00`);
@@ -13,7 +13,10 @@ export function groupTodosByStatus(todos) {
     groups[todo.status].push(todo);
   }
   for (const status of KANBAN_STATUSES) {
-    groups[status].sort((a, b) => Number(a.boardSortOrder) - Number(b.boardSortOrder));
+    groups[status].sort(
+      (a, b) =>
+        Number(a.boardSortOrder) - Number(b.boardSortOrder) || Number(a.id) - Number(b.id),
+    );
   }
   return groups;
 }

@@ -18,6 +18,8 @@ pub struct Todo {
     pub sort_order: Option<i64>,
     pub assignment_state: Option<String>,
     pub is_current: Option<bool>,
+    /// Seconds logged for local today; populated for overlay list only.
+    pub today_seconds: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +77,6 @@ pub struct TodoDayStat {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TodoStatusCounts {
-    pub backlog: u32,
     pub todo: u32,
     pub in_progress: u32,
     pub done: u32,

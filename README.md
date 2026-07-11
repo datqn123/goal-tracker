@@ -8,15 +8,14 @@ This template should help get you started developing with Tauri in vanilla HTML,
 
 ## Todo workflow
 
-The Todo board is a Kanban with four columns:
+The Todo board is a vertically stacked Kanban with three columns:
 
-- **Backlog** — parked work
-- **Todo** — ready to start
-- **In Progress** — actively being worked
-- **Done** — finished
+- **Cần làm** — default for new work
+- **Đang làm** — actively being worked
+- **Xong** — finished
 
 Each task has one of three priorities: **High**, **Medium**, or **Low**.
 
 Scheduling (assigning a date) is separate from board status — a task can sit in any column with or without a schedule date.
 
-When upgrading from an older database, existing open tasks move into **Backlog** with **Medium** priority.
+When upgrading from an older database, historic `open` and `backlog` tasks move into **Cần làm** while preserving metadata and schedule history.

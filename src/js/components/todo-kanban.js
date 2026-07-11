@@ -3,7 +3,6 @@ import { formatDateShort } from "../core/format.js";
 import { KANBAN_STATUSES } from "./todo-kanban-state.js";
 
 const LANE_TITLES = {
-  backlog: "Backlog",
   todo: "Cần làm",
   in_progress: "Đang làm",
   done: "Xong",
@@ -264,55 +263,15 @@ export function renderKanbanBoard({
   onDelete,
   onCreateInStatus,
 }) {
-  let activeStatus = "todo";
   const board = el("div", { className: "todo-kanban" });
-  const tabs = el("div", {
-    className: "todo-kanban__tabs",
-    role: "tablist",
-    "aria-label": "Cột Kanban",
-  });
   const lanesWrap = el("div", { className: "todo-kanban__board" });
   const handlers = { onMove, onComplete, onReopen, onEdit, onDelete, onCreateInStatus };
-  const lanes = [];
 
   for (const status of KANBAN_STATUSES) {
-    const todos = groups?.[status] ?? [];
-    const lane = renderLane(status, todos, handlers);
-    lanes.push(lane);
-    lanesWrap.append(lane);
-
-    const tab = el("button", {
-      className: "todo-kanban__tab",
-      type: "button",
-      role: "tab",
-      "data-status": status,
-      "aria-selected": "false",
-      onClick: () => setActiveStatus(status),
-    }, [
-      el("span", {
-        className: `todo-kanban__status-dot todo-kanban__status-dot--${status}`,
-        "aria-hidden": "true",
-      }),
-      el("span", { className: "todo-kanban__tab-label", text: LANE_TITLES[status] ?? status }),
-      el("span", { className: "todo-kanban__tab-count", text: String(todos.length) }),
-    ]);
-    tabs.append(tab);
+    lanesWrap.append(renderLane(status, groups?.[status] ?? [], handlers));
   }
 
-  function setActiveStatus(status) {
-    activeStatus = status;
-    for (const lane of lanes) {
-      lane.classList.toggle("todo-kanban__lane--active", lane.dataset.status === status);
-    }
-    for (const tab of tabs.querySelectorAll(".todo-kanban__tab")) {
-      const selected = tab.dataset.status === status;
-      tab.classList.toggle("todo-kanban__tab--active", selected);
-      tab.setAttribute("aria-selected", selected ? "true" : "false");
-    }
-  }
-
-  board.append(tabs, lanesWrap);
-  setActiveStatus(activeStatus);
+  board.append(lanesWrap);
 
   queueMicrotask(() => {
     window.lucide?.createIcons?.();

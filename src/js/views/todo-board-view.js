@@ -259,7 +259,7 @@ export async function mountTodoBoardView(container, headerEl, isCurrent) {
     if (!trimmed) return;
     try {
       const created = await createTodo({ title: trimmed, notes: null });
-      if (status !== "backlog") {
+      if (status !== "todo") {
         const laneTodos = groupTodosByStatus(allTodos)[status] ?? [];
         const ordered = [created.id, ...laneTodos.map((todo) => todo.id)];
         await moveTodo(created.id, status, ordered);
@@ -276,7 +276,10 @@ export async function mountTodoBoardView(container, headerEl, isCurrent) {
     // so move_to_status does not drop their board_sort_order relative to the full lane.
     const othersInLane = allTodos
       .filter((todo) => todo.status === status && todo.id !== todoId)
-      .sort((a, b) => Number(a.boardSortOrder) - Number(b.boardSortOrder))
+      .sort(
+        (a, b) =>
+          Number(a.boardSortOrder) - Number(b.boardSortOrder) || Number(a.id) - Number(b.id),
+      )
       .map((todo) => todo.id);
     const ordered = [...visibleOrderedIds];
     for (const id of othersInLane) {

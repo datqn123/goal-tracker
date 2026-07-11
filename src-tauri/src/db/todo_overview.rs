@@ -56,7 +56,6 @@ fn workflow_status_counts(conn: &Connection) -> DbResult<TodoStatusCounts> {
     })?;
 
     let mut counts = TodoStatusCounts {
-        backlog: 0,
         todo: 0,
         in_progress: 0,
         done: 0,
@@ -65,7 +64,6 @@ fn workflow_status_counts(conn: &Connection) -> DbResult<TodoStatusCounts> {
         let (status, n) = row?;
         let n = n as u32;
         match status.as_str() {
-            "backlog" => counts.backlog = n,
             "todo" => counts.todo = n,
             "in_progress" => counts.in_progress = n,
             "done" => counts.done = n,
@@ -79,7 +77,7 @@ fn high_priority_open_count(conn: &Connection) -> DbResult<u32> {
     conn.query_row(
         "SELECT COUNT(*) FROM todos
          WHERE priority = 'high'
-           AND status IN ('backlog', 'todo', 'in_progress')",
+           AND status IN ('todo', 'in_progress')",
         [],
         |row| row.get::<_, i64>(0),
     )
@@ -117,7 +115,7 @@ pub fn build(conn: &Connection, today: NaiveDate) -> DbResult<TodoOverviewReport
     }
 
     let status_counts = workflow_status_counts(conn)?;
-    let open_total = status_counts.backlog + status_counts.todo + status_counts.in_progress;
+    let open_total = status_counts.todo + status_counts.in_progress;
     let in_progress_total = status_counts.in_progress;
     let high_priority_open = high_priority_open_count(conn)?;
 
@@ -154,17 +152,17 @@ mod tests {
         schema::init(&conn).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
 
-        let backlog_high = todos::insert(
+        let todo_high = todos::insert(
             &conn,
             &CreateTodoInput {
-                title: "Backlog high".into(),
+                title: "Todo high".into(),
                 notes: None,
             },
         )
         .unwrap();
         todos::update_title_notes(
             &conn,
-            backlog_high,
+            todo_high,
             &UpdateTodoInput {
                 title: None,
                 notes: None,
@@ -173,35 +171,21 @@ mod tests {
         )
         .unwrap();
 
-        let todo_medium = todos::insert(
+        let in_progress_medium = todos::insert(
             &conn,
             &CreateTodoInput {
-                title: "Todo medium".into(),
+                title: "In progress medium".into(),
                 notes: None,
             },
         )
         .unwrap();
-        todos::move_to_status(&conn, todo_medium, "todo", &[todo_medium]).unwrap();
-
-        let in_progress_high = todos::insert(
+        todos::move_to_status(
             &conn,
-            &CreateTodoInput {
-                title: "In progress high".into(),
-                notes: None,
-            },
+            in_progress_medium,
+            "in_progress",
+            &[in_progress_medium],
         )
         .unwrap();
-        todos::update_title_notes(
-            &conn,
-            in_progress_high,
-            &UpdateTodoInput {
-                title: None,
-                notes: None,
-                priority: Some("high".into()),
-            },
-        )
-        .unwrap();
-        todos::move_to_status(&conn, in_progress_high, "in_progress", &[in_progress_high]).unwrap();
 
         let done_low = todos::insert(
             &conn,
@@ -224,9 +208,11 @@ mod tests {
         todos::move_to_status(&conn, done_low, "done", &[done_low]).unwrap();
 
         let report = build(&conn, today).unwrap();
-        assert_eq!(report.open_total, 3);
+        assert_eq!(report.open_total, 2);
         assert_eq!(report.in_progress_total, 1);
-        assert_eq!(report.high_priority_open, 2);
+        assert_eq!(report.high_priority_open, 1);
+        assert_eq!(report.status_counts.todo, 1);
         assert_eq!(report.status_counts.in_progress, 1);
+        assert_eq!(report.status_counts.done, 1);
     }
 }
