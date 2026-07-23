@@ -4,6 +4,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::db::{dates, reminders, settings};
 use crate::models::settings::ReminderSettings;
+use crate::tray;
 
 pub fn should_send(cfg: &ReminderSettings, today_iso: &str, missed_len: usize) -> bool {
     if !cfg.missed_day_reminder_enabled {
@@ -15,6 +16,8 @@ pub fn should_send(cfg: &ReminderSettings, today_iso: &str, missed_len: usize) -
     missed_len > 0
 }
 
+/// Missed-day toast only. Call this before starting [`crate::reminder_runtime::ReminderRuntime`]
+/// so once-per-day behavior stays unchanged and the scheduled worker starts next.
 pub fn run_missed_day_check<R: Runtime>(app: &AppHandle<R>, conn: &Connection) {
     let today = dates::local_today();
     let today_iso = today.format("%Y-%m-%d").to_string();
@@ -40,12 +43,14 @@ pub fn run_missed_day_check<R: Runtime>(app: &AppHandle<R>, conn: &Connection) {
         let _ = settings::set_last_reminder_date(conn, &today_iso);
     }
 
-    // Desktop notification click is not reliably available via the plugin.
-    // Best-effort: bring the main window forward when we remind the user.
+    // RQ-08: when main is hidden to tray, toast only — do not show/focus main.
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        let visible = window.is_visible().unwrap_or(false);
+        if tray::should_bring_main_on_reminder(visible) {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
     }
 }
 

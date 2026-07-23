@@ -1,6 +1,6 @@
 import { el } from "../core/dom.js";
 import { formatDateShort } from "../core/format.js";
-import { KANBAN_STATUSES } from "./todo-kanban-state.js";
+import { KANBAN_STATUSES, todoCardCapabilities } from "./todo-kanban-state.js";
 
 const LANE_TITLES = {
   todo: "Cần làm",
@@ -53,27 +53,19 @@ function notePreview(notes) {
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
 }
 
-function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
+function renderCard(todo, { onComplete, onEdit, onDelete }) {
+  const caps = todoCardCapabilities(todo);
   const priority = PRIORITY_LABELS[todo.priority] ? todo.priority : "medium";
   const isDone = todo.status === "done";
   const card = el("article", {
     className: `todo-kanban__card todo-kanban__card--priority-${priority}${isDone ? " todo-kanban__card--done" : ""}`,
     "data-todo-id": String(todo.id),
+    "data-todo-status": todo.status,
+    "data-drag-disabled": caps.canDrag ? "false" : "true",
   });
 
   const actions = [];
-  if (isDone && typeof onReopen === "function") {
-    actions.push(
-      iconButton({
-        lucide: "rotate-ccw",
-        title: "Mở lại",
-        onClick: (event) => {
-          event.stopPropagation();
-          onReopen(todo);
-        },
-      }),
-    );
-  } else if (!isDone && typeof onComplete === "function") {
+  if (caps.canComplete && typeof onComplete === "function") {
     actions.push(
       iconButton({
         lucide: "check",
@@ -85,7 +77,7 @@ function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
       }),
     );
   }
-  if (typeof onEdit === "function") {
+  if (caps.canEdit && typeof onEdit === "function") {
     actions.push(
       iconButton({
         lucide: "pencil",
@@ -143,7 +135,7 @@ function renderCard(todo, { onComplete, onReopen, onEdit, onDelete }) {
 }
 
 function renderLane(status, todos, handlers) {
-  const { onComplete, onReopen, onEdit, onDelete, onCreateInStatus } = handlers;
+  const { onComplete, onEdit, onDelete, onCreateInStatus } = handlers;
   const list = el("div", {
     className: "todo-kanban__list",
     role: "list",
@@ -158,7 +150,7 @@ function renderLane(status, todos, handlers) {
     );
   } else {
     for (const todo of todos) {
-      list.append(renderCard(todo, { onComplete, onReopen, onEdit, onDelete }));
+      list.append(renderCard(todo, { onComplete, onEdit, onDelete }));
     }
   }
 
@@ -167,27 +159,31 @@ function renderLane(status, todos, handlers) {
     "data-status": status,
   });
 
-  const head = el("header", { className: "todo-kanban__lane-head" }, [
-    el("div", { className: "todo-kanban__lane-title-wrap" }, [
-      el("span", {
-        className: `todo-kanban__status-dot todo-kanban__status-dot--${status}`,
-        "aria-hidden": "true",
-      }),
-      el("h2", {
-        className: "todo-kanban__lane-title",
-        text: LANE_TITLES[status] ?? status,
-      }),
-      el("span", {
-        className: "todo-kanban__lane-count",
-        text: String(todos.length),
-      }),
-    ]),
-    iconButton({
-      lucide: "plus",
-      title: `Thêm vào ${LANE_TITLES[status] ?? status}`,
-      onClick: () => onCreateInStatus?.(status),
+  const titleWrap = el("div", { className: "todo-kanban__lane-title-wrap" }, [
+    el("span", {
+      className: `todo-kanban__status-dot todo-kanban__status-dot--${status}`,
+      "aria-hidden": "true",
+    }),
+    el("h2", {
+      className: "todo-kanban__lane-title",
+      text: LANE_TITLES[status] ?? status,
+    }),
+    el("span", {
+      className: "todo-kanban__lane-count",
+      text: String(todos.length),
     }),
   ]);
+
+  const head = el("header", { className: "todo-kanban__lane-head" }, [titleWrap]);
+  if (status !== "done") {
+    head.append(
+      iconButton({
+        lucide: "plus",
+        title: `Thêm vào ${LANE_TITLES[status] ?? status}`,
+        onClick: () => onCreateInStatus?.(status),
+      }),
+    );
+  }
 
   const saving = el("div", {
     className: "todo-kanban__lane-saving",
@@ -278,6 +274,7 @@ function attachPointerDrag(board, onMove) {
     if (event.target.closest("button, a, input, textarea, select")) return;
     const card = event.target.closest(".todo-kanban__card");
     if (!card || !board.contains(card)) return;
+    if (card.dataset.dragDisabled === "true") return;
 
     const todoId = Number(card.dataset.todoId);
     if (!Number.isFinite(todoId) || todoId <= 0) return;
@@ -348,18 +345,21 @@ function attachPointerDrag(board, onMove) {
  */
 export function renderKanbanBoard({
   groups,
+  statuses = KANBAN_STATUSES,
   onMove,
   onComplete,
-  onReopen,
   onEdit,
   onDelete,
   onCreateInStatus,
 }) {
   const board = el("div", { className: "todo-kanban" });
-  const lanesWrap = el("div", { className: "todo-kanban__board" });
-  const handlers = { onMove, onComplete, onReopen, onEdit, onDelete, onCreateInStatus };
+  const lanesWrap = el("div", {
+    className: "todo-kanban__board",
+    style: `--todo-lane-count: ${Math.max(statuses.length, 1)};`,
+  });
+  const handlers = { onMove, onComplete, onEdit, onDelete, onCreateInStatus };
 
-  for (const status of KANBAN_STATUSES) {
+  for (const status of statuses) {
     lanesWrap.append(renderLane(status, groups?.[status] ?? [], handlers));
   }
 

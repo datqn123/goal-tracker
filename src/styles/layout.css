@@ -144,6 +144,9 @@
 
 .main__header-body {
   width: 100%;
+  /* Chừa chỗ cho .main__header-tools (theme + settings) absolute góc phải */
+  padding-right: 100px;
+  box-sizing: border-box;
 }
 
 .main__content {
@@ -184,10 +187,23 @@
   margin: 4px 0 0;
 }
 
+.topbar__end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .topbar__search {
   max-width: 280px;
   font-size: 14px;
-  margin-right: 56px;
+}
+
+.topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .section-title {
@@ -273,9 +289,14 @@
     flex-direction: column;
   }
 
+  .topbar__end {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
   .topbar__search {
     max-width: 100%;
-    width: 100%;
-    margin-right: 0;
+    flex: 1;
+    min-width: 160px;
   }
 }

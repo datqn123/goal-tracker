@@ -13,6 +13,9 @@ pub struct Goal {
     pub status: String,
     pub category: String,
     pub target_minutes_total: Option<i64>,
+    /// False when no `goal_reminders` row (legacy items).
+    pub reminder_enabled: bool,
+    pub reminder_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -24,6 +27,11 @@ pub struct CreateGoalInput {
     pub end_date: String,
     pub category: Option<String>,
     pub target_minutes_total: Option<i64>,
+    /// Omitted → enabled with [`crate::models::reminder::DEFAULT_REMINDER_TIME`].
+    #[serde(default)]
+    pub reminder_enabled: Option<bool>,
+    #[serde(default)]
+    pub reminder_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +43,11 @@ pub struct UpdateGoalInput {
     pub end_date: String,
     pub category: Option<String>,
     pub target_minutes_total: Option<i64>,
+    /// Absent = no reminder change.
+    #[serde(default)]
+    pub reminder_enabled: Option<bool>,
+    #[serde(default)]
+    pub reminder_time: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +60,8 @@ pub struct GoalRecord {
     pub created_at: String,
     pub category: String,
     pub target_minutes_total: Option<i64>,
+    pub reminder_enabled: bool,
+    pub reminder_time: Option<String>,
 }
 
 pub fn parse_date(value: &str) -> Option<NaiveDate> {
@@ -81,6 +96,8 @@ pub fn to_goal(record: GoalRecord, today: NaiveDate) -> Goal {
         status: compute_status(&record.start_date, &record.end_date, today),
         category: record.category,
         target_minutes_total: record.target_minutes_total,
+        reminder_enabled: record.reminder_enabled,
+        reminder_time: record.reminder_time,
     }
 }
 
@@ -97,11 +114,23 @@ fn validate_dates(title: &str, start_date: &str, end_date: &str) -> Result<(), S
 }
 
 pub fn validate_create_input(input: &CreateGoalInput) -> Result<(), String> {
-    validate_dates(&input.title, &input.start_date, &input.end_date)
+    validate_dates(&input.title, &input.start_date, &input.end_date)?;
+    let (enabled, time) = crate::models::reminder::resolve_create_reminder(
+        input.reminder_enabled,
+        input.reminder_time.as_deref(),
+    );
+    crate::models::reminder::validate_goal_reminder(
+        enabled,
+        &time,
+        &input.start_date,
+        &input.end_date,
+    )
 }
 
 pub fn validate_update_input(input: &UpdateGoalInput) -> Result<(), String> {
-    validate_dates(&input.title, &input.start_date, &input.end_date)
+    validate_dates(&input.title, &input.start_date, &input.end_date)?;
+    // Reminder field merge + validation happens in db::goals::update (needs existing row).
+    Ok(())
 }
 
 pub fn days_in_range(start: NaiveDate, end: NaiveDate) -> u32 {

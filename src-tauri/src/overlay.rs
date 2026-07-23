@@ -6,17 +6,20 @@ use crate::db::{settings, todo_assignments};
 
 const EXPANDED_SIZE: (f64, f64) = (360.0, 480.0);
 const COLLAPSED_SIZE: (f64, f64) = (48.0, 48.0);
+const COLLAPSED_RUNNING_SIZE: (f64, f64) = (80.0, 48.0);
 const DEFAULT_INSET_LOGICAL: f64 = 24.0;
 
 fn should_show_overlay(pinned: bool, _open_todo_count: usize) -> bool {
     pinned
 }
 
-fn overlay_size(collapsed: bool) -> (f64, f64) {
-    if collapsed {
-        COLLAPSED_SIZE
-    } else {
+fn overlay_size(collapsed: bool, timer_running: bool) -> (f64, f64) {
+    if !collapsed {
         EXPANDED_SIZE
+    } else if timer_running {
+        COLLAPSED_RUNNING_SIZE
+    } else {
+        COLLAPSED_SIZE
     }
 }
 
@@ -105,8 +108,12 @@ fn validate_or_default_position(
     Ok(PhysicalPosition::new(saved.x, saved.y))
 }
 
-fn apply_overlay_size(win: &WebviewWindow, collapsed: bool) -> Result<(), String> {
-    let (w, h) = overlay_size(collapsed);
+fn apply_overlay_size(
+    win: &WebviewWindow,
+    collapsed: bool,
+    timer_running: bool,
+) -> Result<(), String> {
+    let (w, h) = overlay_size(collapsed, timer_running);
     win.set_size(LogicalSize::new(w, h))
         .map_err(|e| e.to_string())
 }
@@ -116,8 +123,8 @@ pub fn restore_overlay_window(app: &AppHandle, conn: &Connection) -> Result<(), 
         return Ok(());
     };
     let prefs = settings::get_overlay_preferences(conn).map_err(|e| e.to_string())?;
-    let (width, height) = overlay_size(prefs.collapsed);
-    apply_overlay_size(&win, prefs.collapsed)?;
+    let (width, height) = overlay_size(prefs.collapsed, false);
+    apply_overlay_size(&win, prefs.collapsed, false)?;
     let position = validate_or_default_position(app, prefs.position.as_ref(), width, height)?;
     win.set_position(position).map_err(|e| e.to_string())?;
     Ok(())
@@ -152,11 +159,12 @@ pub fn apply_collapsed_state(
     app: &AppHandle,
     conn: &Connection,
     collapsed: bool,
+    timer_running: bool,
 ) -> Result<(), String> {
     let Some(win) = app.get_webview_window("todo-overlay") else {
         return Ok(());
     };
-    apply_overlay_size(&win, collapsed)?;
+    apply_overlay_size(&win, collapsed, timer_running)?;
     settings::set_overlay_collapsed(conn, collapsed).map_err(|e| e.to_string())?;
     let _ = win.emit("todo-overlay-refresh", ());
     Ok(())
@@ -222,8 +230,9 @@ mod tests {
 
     #[test]
     fn overlay_presentation_uses_fixed_dimensions() {
-        assert_eq!(overlay_size(false), (360.0, 480.0));
-        assert_eq!(overlay_size(true), (48.0, 48.0));
+        assert_eq!(overlay_size(false, false), (360.0, 480.0));
+        assert_eq!(overlay_size(true, false), (48.0, 48.0));
+        assert_eq!(overlay_size(true, true), (80.0, 48.0));
     }
 
     #[test]

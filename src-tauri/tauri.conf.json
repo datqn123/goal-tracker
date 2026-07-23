@@ -33,6 +33,21 @@
         "transparent": true,
         "shadow": false,
         "skipTaskbar": true
+      },
+      {
+        "label": "reminder-alarm",
+        "title": "Nhắc việc",
+        "url": "reminder.html",
+        "width": 380,
+        "height": 420,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": true,
+        "alwaysOnTop": true,
+        "visible": false,
+        "focus": false,
+        "skipTaskbar": true
       }
     ],
     "security": {

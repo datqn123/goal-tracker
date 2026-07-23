@@ -1,8 +1,11 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
+use crate::db::goals;
+use crate::db::reminders;
 use crate::db::DbResult;
 use crate::models::daily_log::{DailyLog, UpsertDailyLogInput};
+use crate::models::goal::parse_date;
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DailyLog> {
     Ok(DailyLog {
@@ -59,13 +62,18 @@ pub fn upsert(conn: &Connection, input: &UpsertDailyLogInput) -> DbResult<DailyL
         ],
     )?;
 
-    conn.query_row(
+    let log = conn.query_row(
         "SELECT id, goal_id, log_date, status, note, duration_minutes
          FROM daily_logs WHERE goal_id = ?1 AND log_date = ?2",
         params![input.goal_id, input.log_date],
         map_row,
-    )
-    .map_err(Into::into)
+    )?;
+
+    if log.status == "done" || log.status == "skipped" {
+        reminders::suppress_goal_occurrence_for_day(conn, log.goal_id, &log.log_date)?;
+    }
+
+    Ok(log)
 }
 
 pub fn delete(conn: &Connection, goal_id: i64, log_date: &str) -> DbResult<()> {
@@ -73,6 +81,25 @@ pub fn delete(conn: &Connection, goal_id: i64, log_date: &str) -> DbResult<()> {
         "DELETE FROM daily_logs WHERE goal_id = ?1 AND log_date = ?2",
         params![goal_id, log_date],
     )?;
+
+    // Clearing the log may restore eligibility — only future dues are scheduled.
+    if let Ok(goal) = goals::get_by_id(conn, goal_id) {
+        if let Some(setting) = reminders::get_goal_reminder(conn, goal_id)? {
+            if setting.enabled {
+                if let Some(day) = parse_date(log_date) {
+                    reminders::sync_goal_occurrence_for_day(
+                        conn,
+                        goal_id,
+                        true,
+                        &setting.reminder_time,
+                        &goal.start_date,
+                        &goal.end_date,
+                        day,
+                    )?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -125,9 +152,10 @@ pub fn get_for_range(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{goals, open, schema};
+    use crate::db::{dates, goals, open, schema};
     use crate::models::daily_log::UpsertDailyLogInput;
     use crate::models::goal::CreateGoalInput;
+    use chrono::Local;
 
     fn setup_goal(conn: &rusqlite::Connection) -> i64 {
         schema::init(conn).unwrap();
@@ -140,6 +168,8 @@ mod tests {
                 end_date: "2026-07-31".to_string(),
                 category: None,
                 target_minutes_total: None,
+                reminder_enabled: None,
+                reminder_time: None,
             },
         )
         .unwrap()
@@ -250,5 +280,193 @@ mod tests {
         delete(&conn, goal_id, "2026-07-03").unwrap();
         let logs = get_for_month(&conn, goal_id, 2026, 7).unwrap();
         assert!(logs.is_empty());
+    }
+
+    #[test]
+    fn upsert_done_or_skipped_suppresses_goal_day_occurrence() {
+        use crate::db::reminder_schedule;
+        use crate::db::reminders;
+        use crate::models::reminder::{ReminderOccurrenceState, ReminderOwnerKind};
+        use chrono::{NaiveDate, NaiveTime, TimeZone};
+
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        let goal_id = setup_goal(&conn);
+        let day = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let due = Local
+            .from_local_datetime(&day.and_time(NaiveTime::from_hms_opt(20, 0, 0).unwrap()))
+            .single()
+            .unwrap();
+        let occ = reminder_schedule::upsert_scheduled_occurrence(
+            &conn,
+            ReminderOwnerKind::Goal,
+            goal_id,
+            day,
+            due,
+        )
+        .unwrap();
+        assert_eq!(occ.state, ReminderOccurrenceState::Scheduled);
+
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: "2026-07-10".into(),
+                status: "done".into(),
+                note: None,
+                duration_minutes: None,
+            },
+        )
+        .unwrap();
+        let after_done = reminders::get_occurrence(&conn, occ.id).unwrap();
+        assert_eq!(after_done.state, ReminderOccurrenceState::Suppressed);
+
+        // Reset to scheduled for skipped path.
+        reminder_schedule::upsert_scheduled_occurrence(
+            &conn,
+            ReminderOwnerKind::Goal,
+            goal_id,
+            day,
+            due,
+        )
+        .unwrap();
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: "2026-07-10".into(),
+                status: "skipped".into(),
+                note: None,
+                duration_minutes: None,
+            },
+        )
+        .unwrap();
+        let after_skip = reminders::get_occurrence(&conn, occ.id).unwrap();
+        assert_eq!(after_skip.state, ReminderOccurrenceState::Suppressed);
+
+        let setting = reminders::get_goal_reminder(&conn, goal_id)
+            .unwrap()
+            .expect("setting unchanged");
+        assert!(setting.enabled);
+    }
+
+    #[test]
+    fn delete_log_does_not_revive_past_due_occurrence() {
+        use crate::db::reminder_schedule;
+        use crate::db::reminders;
+        use crate::models::reminder::{ReminderOccurrenceState, ReminderOwnerKind};
+        use chrono::{NaiveDate, NaiveTime, TimeZone};
+
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let goal_id = goals::insert(
+            &conn,
+            &CreateGoalInput {
+                title: "G".into(),
+                description: None,
+                start_date: "2026-07-01".into(),
+                end_date: "2026-07-31".into(),
+                category: None,
+                target_minutes_total: None,
+                reminder_enabled: Some(true),
+                reminder_time: Some("09:00".into()),
+            },
+        )
+        .unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let due = Local
+            .from_local_datetime(&day.and_time(NaiveTime::from_hms_opt(9, 0, 0).unwrap()))
+            .single()
+            .unwrap();
+        let occ = reminder_schedule::upsert_scheduled_occurrence(
+            &conn,
+            ReminderOwnerKind::Goal,
+            goal_id,
+            day,
+            due,
+        )
+        .unwrap();
+        reminders::suppress_goal_occurrence_for_day(&conn, goal_id, "2026-07-10").unwrap();
+        assert_eq!(
+            reminders::get_occurrence(&conn, occ.id).unwrap().state,
+            ReminderOccurrenceState::Suppressed
+        );
+
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: "2026-07-10".into(),
+                status: "done".into(),
+                note: None,
+                duration_minutes: None,
+            },
+        )
+        .unwrap();
+
+        // Wall clock is after 2026-07-10 09:00 (suite runs on 2026-07-18+), so clear
+        // must not resurrect a past-due scheduled fire.
+        delete(&conn, goal_id, "2026-07-10").unwrap();
+        let after = reminders::get_occurrence(&conn, occ.id).unwrap();
+        assert_eq!(after.state, ReminderOccurrenceState::Suppressed);
+        assert!(reminders::list_due_occurrences(&conn, Local::now())
+            .unwrap()
+            .iter()
+            .all(|o| o.id != occ.id));
+    }
+
+    #[test]
+    fn delete_log_revives_future_occurrence() {
+        use crate::db::reminder_schedule;
+        use crate::db::reminders;
+        use crate::models::reminder::{ReminderOccurrenceState, ReminderOwnerKind};
+        use chrono::{Duration, NaiveTime};
+
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let day = dates::local_today() + Duration::days(1);
+        let day_s = dates::iso(day);
+        let goal_id = goals::insert(
+            &conn,
+            &CreateGoalInput {
+                title: "Future".into(),
+                description: None,
+                start_date: day_s.clone(),
+                end_date: day_s.clone(),
+                category: None,
+                target_minutes_total: None,
+                reminder_enabled: Some(true),
+                reminder_time: Some("09:00".into()),
+            },
+        )
+        .unwrap();
+        let due = reminder_schedule::todo_due_at(day, NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+        let occ = reminder_schedule::upsert_scheduled_occurrence(
+            &conn,
+            ReminderOwnerKind::Goal,
+            goal_id,
+            day,
+            due,
+        )
+        .unwrap();
+
+        upsert(
+            &conn,
+            &UpsertDailyLogInput {
+                goal_id,
+                log_date: day_s.clone(),
+                status: "done".into(),
+                note: None,
+                duration_minutes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            reminders::get_occurrence(&conn, occ.id).unwrap().state,
+            ReminderOccurrenceState::Suppressed
+        );
+
+        delete(&conn, goal_id, &day_s).unwrap();
+        let revived = reminders::get_occurrence(&conn, occ.id).unwrap();
+        assert_eq!(revived.state, ReminderOccurrenceState::Scheduled);
     }
 }

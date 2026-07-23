@@ -1,8 +1,18 @@
 import { el, clear } from "./core/dom.js";
+import { createDurationInput } from "./components/duration-input.js";
 import { formatDuration } from "./core/format.js";
 import { isDragThresholdExceeded } from "./overlay-drag.js";
-import { selectEncouragement } from "./overlay-state.js";
-import { overlayTimerSeconds, resumeDisplayBaseSec } from "./overlay-timer.js";
+import { groupOverlayTodos } from "./overlay-state.js";
+import {
+  extendTodoDuration,
+  notifyTodoTimerExpired,
+} from "./services/todos.js";
+import {
+  overlayTimerSeconds,
+  resumeDisplayBaseSec,
+  collapsedOverlayClockText,
+} from "./overlay-timer.js";
+import { createOverlayTimerRuntime } from "./overlay-timer-runtime.js";
 
 function invoke(cmd, args = {}) {
   const { invoke: tauriInvoke } = window.__TAURI__.core;
@@ -17,8 +27,10 @@ async function completeTodo(id) {
   return invoke("complete_todo", { id });
 }
 
-async function addTodoTime(todoId, durationSeconds) {
-  return invoke("add_todo_time", { input: { todoId, durationSeconds } });
+async function addTodoTime(todoId, durationSeconds, operationId) {
+  return invoke("add_todo_time", {
+    input: { todoId, durationSeconds, operationId },
+  });
 }
 
 async function setOverlayPinned(pinned) {
@@ -29,8 +41,8 @@ async function getOverlayPreferences() {
   return invoke("get_overlay_preferences");
 }
 
-async function setOverlayCollapsed(collapsed) {
-  return invoke("set_overlay_collapsed", { collapsed });
+async function setOverlayCollapsed(collapsed, timerRunning = false) {
+  return invoke("set_overlay_collapsed", { collapsed, timerRunning });
 }
 
 async function saveOverlayPosition() {
@@ -57,15 +69,12 @@ function iconButton({ lucide, title, onClick, className = "" }) {
 
 const root = document.getElementById("app");
 const currentWindow = window.__TAURI__.window.getCurrentWindow();
-let active = null; // { todoId, segmentStartedAtMs, displayBaseSec }
-let flushChain = Promise.resolve();
+let active = null;
 let tickTimer = null;
-let flushTimer = null;
 let lastError = "";
-let activeOrphaned = false;
 let collapsed = false;
-let wasEmpty = false;
-let encouragement = null;
+/** Last timer_running sent to set_overlay_collapsed while collapsed — avoid refresh loops. */
+let lastCollapsedTimerRunning = null;
 let dragActive = false;
 let todaySecondsById = new Map();
 let collapsedPointerStart = null;
@@ -73,6 +82,27 @@ let collapsedPointerId = null;
 let collapsedDragCrossedThreshold = false;
 let collapsedDragStarting = false;
 let collapsedClickSuppressionTimer = null;
+
+const timerRuntime = createOverlayTimerRuntime({
+  persistDelta: async ({ todoId, durationSeconds, operationId }) => {
+    await addTodoTime(todoId, durationSeconds, operationId);
+    todaySecondsById.set(todoId, (todaySecondsById.get(todoId) ?? 0) + durationSeconds);
+    clearPersistError();
+  },
+  notifyExpired: async ({ title }) => notifyTodoTimerExpired(title),
+  onStateChange: (state) => {
+    if (state.todoId != null && Number.isFinite(state.liveActualSeconds)) {
+      todaySecondsById.set(
+        state.todoId,
+        Math.max(todaySecondsById.get(state.todoId) ?? 0, state.liveActualSeconds),
+      );
+    }
+    active = state.running ? state : null;
+    updateTimerDisplay();
+    if (state.expired && !state.running) render().catch(reportError);
+  },
+  onError: reportError,
+});
 
 function reportError(err) {
   lastError = err?.message ?? String(err);
@@ -95,23 +125,12 @@ function clearPersistError() {
 }
 
 function liveSeconds() {
-  if (!active) return 0;
-  return active.displayBaseSec + Math.floor((Date.now() - active.segmentStartedAtMs) / 1000);
+  const state = timerRuntime.getState();
+  return state.running ? state.liveActualSeconds : 0;
 }
 
-function flushDelta() {
-  const operation = flushChain.then(async () => {
-    if (!active) return;
-    const now = Date.now();
-    const delta = Math.floor((now - active.segmentStartedAtMs) / 1000);
-    if (delta <= 0) return;
-    await addTodoTime(active.todoId, delta);
-    active.segmentStartedAtMs = now;
-    active.displayBaseSec += delta;
-    clearPersistError();
-  });
-  flushChain = operation.catch(() => undefined);
-  return operation;
+function flushDelta(reason = "manual") {
+  return timerRuntime.flush(reason);
 }
 
 function stopTickUi() {
@@ -119,74 +138,82 @@ function stopTickUi() {
     clearInterval(tickTimer);
     tickTimer = null;
   }
-  if (flushTimer) {
-    clearInterval(flushTimer);
-    flushTimer = null;
-  }
 }
 
 function startTickUi() {
   stopTickUi();
   tickTimer = setInterval(() => {
-    const node = root.querySelector(
-      `[data-todo-id="${active?.todoId}"] .todo-overlay__timer-display`,
-    );
-    if (node) node.textContent = formatDuration(liveSeconds());
+    timerRuntime.tick().catch(reportError);
   }, 1000);
-  flushTimer = setInterval(() => {
-    flushDelta()
-      .then(() => {
-        if (!activeOrphaned) return;
-        active = null;
-        activeOrphaned = false;
-        stopTickUi();
-        render().catch(reportError);
-      })
-      .catch(reportError);
-  }, 10000);
 }
 
-async function toggleTimer(todoId) {
-  if (active?.todoId === todoId) {
+function updateTimerDisplay() {
+  const state = timerRuntime.getState();
+  if (!state.running) return;
+  const secs = state.liveActualSeconds;
+  if (collapsed) {
+    const node = root.querySelector(".todo-overlay__collapsed-clock");
+    const text = collapsedOverlayClockText({
+      running: true,
+      liveSeconds: secs,
+      estimatedDurationMinutes:
+        state.targetSeconds == null ? null : state.targetSeconds / 60,
+    });
+    if (node && text != null) node.textContent = text;
+    return;
+  }
+  const node = root.querySelector(
+    `[data-todo-id="${state.todoId}"] .todo-overlay__timer-display`,
+  );
+  if (node) {
+    const todo = node.closest("[data-todo-id]")?.dataset;
+    const estimatedDurationMinutes = todo?.estimatedDurationMinutes
+      ? Number(todo.estimatedDurationMinutes)
+      : null;
+    node.textContent = formatDuration(
+      overlayTimerSeconds({
+        running: true,
+        liveSeconds: secs,
+        todaySeconds: secs,
+        estimatedDurationMinutes,
+      }),
+    );
+  }
+}
+
+function actualSecondsFor(todo) {
+  return Math.max(
+    resumeDisplayBaseSec(todo.todaySeconds),
+    resumeDisplayBaseSec(todaySecondsById.get(todo.id)),
+  );
+}
+
+async function toggleTimer(todo) {
+  if (active?.todoId === todo.id) {
     try {
-      await flushDelta();
+      await timerRuntime.pause();
     } catch (err) {
       reportError(err);
       return;
     }
-    const pausedSec = active?.displayBaseSec ?? 0;
-    todaySecondsById.set(
-      todoId,
-      Math.max(todaySecondsById.get(todoId) ?? 0, pausedSec),
-    );
     active = null;
-    activeOrphaned = false;
     stopTickUi();
     await render();
     return;
   }
   try {
-    await flushDelta();
+    await timerRuntime.start({
+      id: todo.id,
+      title: todo.title,
+      actualSeconds: actualSecondsFor(todo),
+      estimatedDurationMinutes: todo.estimatedDurationMinutes,
+    });
   } catch (err) {
     reportError(err);
     return;
   }
-  if (active) {
-    todaySecondsById.set(
-      active.todoId,
-      Math.max(todaySecondsById.get(active.todoId) ?? 0, active.displayBaseSec),
-    );
-    active = null;
-    activeOrphaned = false;
-    stopTickUi();
-  }
-  active = {
-    todoId,
-    segmentStartedAtMs: Date.now(),
-    displayBaseSec: resumeDisplayBaseSec(todaySecondsById.get(todoId)),
-  };
-  activeOrphaned = false;
-  startTickUi();
+  if (timerRuntime.getState().running) startTickUi();
+  else stopTickUi();
   await render();
 }
 
@@ -276,9 +303,10 @@ function onCollapsedClick(event) {
 
 async function collapseOverlay() {
   collapsed = true;
+  lastCollapsedTimerRunning = Boolean(active);
   await render();
   try {
-    await setOverlayCollapsed(true);
+    await setOverlayCollapsed(true, lastCollapsedTimerRunning);
     clearPersistError();
   } catch (err) {
     reportError(err);
@@ -287,6 +315,7 @@ async function collapseOverlay() {
 
 async function expandOverlay() {
   collapsed = false;
+  lastCollapsedTimerRunning = null;
   await render();
   try {
     await setOverlayCollapsed(false);
@@ -298,13 +327,12 @@ async function expandOverlay() {
 
 async function unpinOverlay() {
   try {
-    await flushDelta();
+    await timerRuntime.finalize("unpin");
   } catch (err) {
     reportError(err);
     return;
   }
   active = null;
-  activeOrphaned = false;
   stopTickUi();
   try {
     await setOverlayPinned(false);
@@ -316,21 +344,63 @@ async function unpinOverlay() {
 function renderCollapsed() {
   resetCollapsedGesture();
   clear(root);
-  root.className = "todo-overlay todo-overlay--collapsed";
+  const running = Boolean(active);
+  root.className = running
+    ? "todo-overlay todo-overlay--collapsed todo-overlay--collapsed-running"
+    : "todo-overlay todo-overlay--collapsed";
+
+  const openLabel = running
+    ? "Timer đang chạy — mở todo card"
+    : "Mở todo card";
+  const clockText = collapsedOverlayClockText({
+    running,
+    liveSeconds: liveSeconds(),
+    estimatedDurationMinutes:
+      active?.targetSeconds == null ? null : active.targetSeconds / 60,
+  });
+  const child =
+    clockText != null
+      ? el("span", { className: "todo-overlay__collapsed-clock", text: clockText })
+      : iconEl("list-todo");
+
   root.append(
-    el("button", {
-      className: "todo-overlay__expand",
-      type: "button",
-      title: "Mở todo card",
-      "aria-label": "Mở todo card",
-      onPointerDown: onCollapsedPointerDown,
-      onPointerMove: onCollapsedPointerMove,
-      onPointerUp: onCollapsedPointerEnd,
-      onPointerCancel: onCollapsedPointerEnd,
-      onClick: onCollapsedClick,
-    }, [iconEl("list-todo")]),
+    el(
+      "button",
+      {
+        className: "todo-overlay__expand",
+        type: "button",
+        title: openLabel,
+        "aria-label": openLabel,
+        onPointerDown: onCollapsedPointerDown,
+        onPointerMove: onCollapsedPointerMove,
+        onPointerUp: onCollapsedPointerEnd,
+        onPointerCancel: onCollapsedPointerEnd,
+        onClick: onCollapsedClick,
+      },
+      [child],
+    ),
   );
   queueMicrotask(() => window.lucide?.createIcons?.());
+}
+
+async function reconcileActive(todos) {
+  if (
+    active &&
+    !todos.some(
+      (todo) =>
+        todo.id === active.todoId &&
+        (todo.status === "todo" || todo.status === "in_progress"),
+    )
+  ) {
+    // Best-effort flush; always stop timer even if FK/delete already removed the todo.
+    try {
+      await timerRuntime.finalize("reconcile");
+    } catch (err) {
+      reportError(err);
+    }
+    active = null;
+    stopTickUi();
+  }
 }
 
 async function renderExpanded() {
@@ -344,21 +414,8 @@ async function renderExpanded() {
     return;
   }
 
-  if (active && !todos.some((todo) => todo.id === active.todoId)) {
-    try {
-      await flushDelta();
-      active = null;
-      activeOrphaned = false;
-      stopTickUi();
-    } catch (err) {
-      activeOrphaned = true;
-      reportError(err);
-    }
-  }
+  await reconcileActive(todos);
 
-  const isEmpty = todos.length === 0;
-  encouragement = selectEncouragement(encouragement, wasEmpty, isEmpty);
-  wasEmpty = isEmpty;
   todaySecondsById = new Map(
     todos.map((todo) => {
       const fromDb = resumeDisplayBaseSec(todo.todaySeconds);
@@ -395,75 +452,154 @@ async function renderExpanded() {
     card.insertBefore(el("div", { className: "todo-overlay__error", text: lastError }), list);
   }
 
-  if (isEmpty) {
-    list.append(
-      el("div", { className: "todo-overlay__empty" }, [
-        el("p", { className: "todo-overlay__empty-title", text: "Chưa có việc cần làm" }),
-        el("p", { className: "todo-overlay__empty-message", text: encouragement ?? "" }),
+  for (const group of groupOverlayTodos(todos)) {
+    const section = el("section", { className: "todo-overlay__section" }, [
+      el("div", { className: "todo-overlay__section-header" }, [
+        el("span", {
+          className: `todo-overlay__status-dot todo-overlay__status-dot--${group.status}`,
+        }),
+        el("strong", { text: group.label }),
+        el("span", {
+          className: "todo-overlay__section-count",
+          text: String(group.todos.length),
+        }),
       ]),
-    );
-    queueMicrotask(() => window.lucide?.createIcons?.());
-    return;
-  }
-
-  for (const todo of todos) {
-    const running = active?.todoId === todo.id;
-    const row = el("div", {
-      className: `todo-overlay__row${running ? " todo-overlay__row--active" : ""}`,
-    });
-    row.dataset.todoId = String(todo.id);
-
-    row.append(
-      el("span", { className: "todo-overlay__title", text: todo.title }),
-      el("span", {
-        className: "todo-overlay__timer-display",
-        text: formatDuration(
-          overlayTimerSeconds({
-            running,
-            liveSeconds: liveSeconds(),
-            todaySeconds: todaySecondsById.get(todo.id) ?? todo.todaySeconds,
-          }),
-        ),
-      }),
-      iconButton({
-        lucide: running ? "pause" : "play",
-        title: running ? "Tạm dừng timer" : "Bắt đầu timer",
-        onClick: () => toggleTimer(todo.id),
-      }),
-      iconButton({
-        lucide: "check",
-        title: "Hoàn thành",
-        className: "btn--primary",
-        onClick: async () => {
-          if (active?.todoId === todo.id) {
-            try {
-              await flushDelta();
-            } catch (err) {
-              reportError(err);
-              return;
-            }
-            active = null;
-            activeOrphaned = false;
-            stopTickUi();
-          }
-          try {
-            await completeTodo(todo.id);
-            await render();
-          } catch (err) {
-            reportError(err);
-          }
-        },
-      }),
-    );
-    list.append(row);
+    ]);
+    if (group.todos.length === 0) {
+      section.append(
+        el("p", { className: "todo-overlay__section-empty", text: group.emptyCopy }),
+      );
+    } else {
+      for (const todo of group.todos) {
+        section.append(
+          todo.status === "done" ? renderDoneTodoRow(todo) : renderOpenTodoRow(todo),
+        );
+      }
+    }
+    list.append(section);
   }
 
   queueMicrotask(() => window.lucide?.createIcons?.());
 }
 
+function renderDoneTodoRow(todo) {
+  return el("div", { className: "todo-overlay__row todo-overlay__row--done" }, [
+    el("span", { className: "todo-overlay__title", text: todo.title }),
+    el("span", {
+      className: "todo-overlay__timer-display",
+      text: formatDuration(
+        overlayTimerSeconds({
+          running: false,
+          liveSeconds: 0,
+          todaySeconds: todaySecondsById.get(todo.id) ?? todo.todaySeconds,
+        }),
+      ),
+    }),
+  ]);
+}
+
+function renderOpenTodoRow(todo) {
+  const running = active?.todoId === todo.id;
+  const actualSeconds = running
+    ? timerRuntime.getState().liveActualSeconds
+    : actualSecondsFor(todo);
+  const targetSeconds = Number(todo.estimatedDurationMinutes) * 60;
+  const expired =
+    Number.isFinite(targetSeconds) && targetSeconds > 0 && actualSeconds >= targetSeconds;
+  const row = el("div", {
+    className: `todo-overlay__row${running ? " todo-overlay__row--active" : ""}`,
+  });
+  row.dataset.todoId = String(todo.id);
+  if (todo.estimatedDurationMinutes != null) {
+    row.dataset.estimatedDurationMinutes = String(todo.estimatedDurationMinutes);
+  }
+
+  row.append(
+    el("span", { className: "todo-overlay__title", text: todo.title }),
+    el("span", {
+      className: "todo-overlay__timer-display",
+      text: formatDuration(
+        overlayTimerSeconds({
+          running,
+          liveSeconds: running ? timerRuntime.getState().liveActualSeconds : 0,
+          todaySeconds: actualSeconds,
+          estimatedDurationMinutes: todo.estimatedDurationMinutes,
+        }),
+      ),
+    }),
+    iconButton({
+      lucide: running ? "pause" : "play",
+      title: running ? "Tạm dừng timer" : "Bắt đầu timer",
+      onClick: () => toggleTimer(todo),
+    }),
+    iconButton({
+      lucide: "check",
+      title: "Hoàn thành",
+      className: "btn--primary",
+      onClick: async () => {
+        if (active?.todoId === todo.id) {
+          try {
+            await timerRuntime.finalize("complete");
+          } catch (err) {
+            reportError(err);
+            return;
+          }
+          active = null;
+          stopTickUi();
+        }
+        try {
+          await completeTodo(todo.id);
+          await render();
+        } catch (err) {
+          reportError(err);
+        }
+      },
+    }),
+  );
+
+  if (expired && !running) {
+    const extension = createDurationInput({
+      idPrefix: `todo-overlay-extend-${todo.id}`,
+      label: "Tăng thêm thời gian",
+      required: true,
+    });
+    row.append(
+      el("div", { className: "todo-overlay__extension" }, [
+        extension.block,
+        el("button", {
+          className: "btn btn--ghost",
+          type: "button",
+          text: "Cộng thời gian",
+          onClick: async () => {
+            if (!extension.validate()) return;
+            try {
+              await extendTodoDuration(todo.id, extension.readMinutes());
+              await render();
+            } catch (err) {
+              reportError(err);
+            }
+          },
+        }),
+      ]),
+    );
+  }
+  return row;
+}
+
 async function render() {
   if (collapsed) {
+    try {
+      const todos = await listOverlayTodos();
+      await reconcileActive(todos);
+    } catch (err) {
+      reportError(err);
+    }
     renderCollapsed();
+    const running = Boolean(active);
+    if (lastCollapsedTimerRunning !== running) {
+      lastCollapsedTimerRunning = running;
+      setOverlayCollapsed(true, running).catch(reportError);
+    }
     return;
   }
   await renderExpanded();
@@ -492,10 +628,10 @@ async function boot() {
   }
 
   window.addEventListener("beforeunload", () => {
-    flushDelta().catch(reportError);
+    timerRuntime.finalize("beforeunload").catch(reportError);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) flushDelta().catch(reportError);
+    if (document.hidden) flushDelta("visibility").catch(reportError);
   });
   // Drag may end outside the webview; also finalize when focus returns.
   window.addEventListener("pointerup", () => {

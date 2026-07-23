@@ -44,10 +44,9 @@ export async function mountOverviewView(container, headerEl, isCurrent, { onSear
         title: "TIẾN ĐỘ TỔNG THỂ",
         subtitle: `${report.activeGoals} mục tiêu đang thực hiện`,
         percent: report.overallPercent,
-        done: report.overallDoneDays,
-        total: report.overallTotalDays,
         extra: `Hôm nay: ${report.todayDone}/${report.todayTotal}`,
         hint: null,
+        meta: "",
       });
 
       const streakHero = renderStreakHero(report.bestStreak.longest, {

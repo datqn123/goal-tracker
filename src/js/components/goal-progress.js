@@ -27,7 +27,7 @@ export function renderHeroProgress({
   meta,
   dayBreakdown,
 }) {
-  const metaText = meta ?? `Hoàn thành ${done} / ${total} ngày`;
+  const metaText = meta === undefined ? `Hoàn thành ${done} / ${total} ngày` : meta;
   return el("div", { className: "hero-card" }, [
     el("div", { className: "hero-card__eyebrow", text: title }),
     subtitle ? el("p", { className: "hero-card__subtitle", text: subtitle }) : null,
@@ -37,7 +37,7 @@ export function renderHeroProgress({
       extra ? el("span", { className: "hero-card__extra", text: extra }) : null,
     ]),
     renderProgressBar(percent, { showLabel: false }),
-    el("p", { className: "hero-card__meta", text: metaText }),
+    metaText ? el("p", { className: "hero-card__meta", text: metaText }) : null,
     dayBreakdown
       ? el("p", {
           className: "hero-card__breakdown",

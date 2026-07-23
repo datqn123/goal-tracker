@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::report::StreakInfo;
 
+/// Largest target that remains exactly representable when the frontend turns
+/// minutes into seconds with JavaScript's Number type.
+pub const MAX_ESTIMATED_DURATION_MINUTES: i64 = 150_119_987_579_016;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Todo {
@@ -10,6 +14,7 @@ pub struct Todo {
     pub notes: Option<String>,
     pub status: String,
     pub priority: String,
+    pub estimated_duration_minutes: Option<i64>,
     pub board_sort_order: i64,
     pub created_at: String,
     pub completed_at: Option<String>,
@@ -20,6 +25,24 @@ pub struct Todo {
     pub is_current: Option<bool>,
     /// Seconds logged for local today; populated for overlay list only.
     pub today_seconds: Option<i64>,
+    /// False when no `todo_reminders` row (legacy items).
+    pub reminder_enabled: bool,
+    pub reminder_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoBoardSnapshot {
+    pub today: String,
+    pub todos: Vec<Todo>,
+}
+
+/// Payload for the `todos-changed` app event (FE dedupes board echoes via `requestId`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodosChangedPayload {
+    pub source: String,
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,6 +50,20 @@ pub struct Todo {
 pub struct CreateTodoInput {
     pub title: String,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    /// Optional kanban status for create-in-lane (`todo` | `in_progress` | `done`).
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Omitted on create → enabled with [`crate::models::reminder::DEFAULT_REMINDER_TIME`]
+    /// when the Todo is scheduled in the same create flow.
+    #[serde(default)]
+    pub reminder_enabled: Option<bool>,
+    #[serde(default)]
+    pub reminder_time: Option<String>,
+    /// Optional estimated duration, canonicalized to positive minutes.
+    #[serde(default)]
+    pub estimated_duration_minutes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +72,14 @@ pub struct UpdateTodoInput {
     pub title: Option<String>,
     pub notes: Option<String>,
     pub priority: Option<String>,
+    /// Absent = no schedule change; `null` = unschedule; ISO date = schedule/reschedule.
+    #[serde(default)]
+    pub schedule_date: Option<Option<String>>,
+    /// Absent = no reminder change.
+    #[serde(default)]
+    pub reminder_enabled: Option<bool>,
+    #[serde(default)]
+    pub reminder_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,16 +99,27 @@ pub struct ScheduleTodoInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReorderTodosInput {
-    pub schedule_date: String,
-    pub todo_ids: Vec<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AddTodoTimeInput {
     pub todo_id: i64,
     pub duration_seconds: i64,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoCompletionDay {
+    pub date: String,
+    pub completed: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoCompletionReport {
+    pub completed_this_week: u32,
+    pub range_start: String,
+    pub range_end: String,
+    pub daily_completions: Vec<TodoCompletionDay>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +150,7 @@ pub struct TodoOverviewReport {
     pub minutes_this_month: i64,
     pub streak: StreakInfo,
     pub daily_completion_week: Vec<TodoDayStat>,
+    pub daily_completion_month: Vec<TodoDayStat>,
     pub open_total: u32,
     pub in_progress_total: u32,
     pub high_priority_open: u32,

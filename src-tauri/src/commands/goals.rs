@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use chrono::Utc;
+use chrono::Local;
 use rusqlite::Connection;
 use tauri::State;
 
@@ -12,7 +12,7 @@ use crate::models::goal::{
 use crate::models::overview::GoalSummary;
 
 fn today() -> chrono::NaiveDate {
-    Utc::now().date_naive()
+    Local::now().date_naive()
 }
 
 #[tauri::command]

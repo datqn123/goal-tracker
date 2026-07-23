@@ -1,52 +1,50 @@
 import { invoke } from "./api.js";
 
-export function listInboxTodos() {
-  return invoke("list_inbox_todos");
-}
-
 export const listKanbanTodos = () => invoke("list_kanban_todos");
 
-export const moveTodo = (todoId, status, orderedTodoIds) =>
-  invoke("move_todo", { input: { todoId, status, orderedTodoIds } });
+export const moveTodo = (todoId, status, orderedTodoIds, requestId) =>
+  invoke("move_todo", {
+    input: { todoId, status, orderedTodoIds },
+    requestId: requestId ?? null,
+  });
 
-export function listTodosForDate(date, openOnly = false) {
-  return invoke("list_todos_for_date", { date, openOnly });
+export function createTodo(input, requestId) {
+  return invoke("create_todo", { input, requestId: requestId ?? null });
 }
 
-export function createTodo(input) {
-  return invoke("create_todo", { input });
+export function updateTodo(id, input, requestId) {
+  return invoke("update_todo", { id, input, requestId: requestId ?? null });
 }
 
-export function updateTodo(id, input) {
-  return invoke("update_todo", { id, input });
+export function extendTodoDuration(todoId, additionalMinutes, requestId) {
+  return invoke("extend_todo_duration", {
+    todoId,
+    additionalMinutes,
+    requestId: requestId ?? null,
+  });
 }
 
-export function deleteTodo(id) {
-  return invoke("delete_todo", { id });
+export function notifyTodoTimerExpired(title) {
+  return invoke("notify_todo_timer_expired", { title });
 }
 
-export function completeTodo(id) {
-  return invoke("complete_todo", { id });
+export function deleteTodo(id, requestId) {
+  return invoke("delete_todo", { id, requestId: requestId ?? null });
 }
 
-export function reopenTodo(id) {
-  return invoke("reopen_todo", { id });
+export function completeTodo(id, requestId) {
+  return invoke("complete_todo", { id, requestId: requestId ?? null });
 }
 
-export function cancelTodo(id) {
-  return invoke("cancel_todo", { id });
+export function scheduleTodo(todoId, scheduleDate, requestId) {
+  return invoke("schedule_todo", {
+    input: { todoId, scheduleDate },
+    requestId: requestId ?? null,
+  });
 }
 
-export function scheduleTodo(todoId, scheduleDate) {
-  return invoke("schedule_todo", { input: { todoId, scheduleDate } });
-}
-
-export function unscheduleTodo(todoId) {
-  return invoke("unschedule_todo", { todoId });
-}
-
-export function reorderTodos(scheduleDate, todoIds) {
-  return invoke("reorder_todos", { input: { scheduleDate, todoIds } });
+export function unscheduleTodo(todoId, requestId) {
+  return invoke("unschedule_todo", { todoId, requestId: requestId ?? null });
 }
 
 export function addTodoTime(todoId, durationSeconds) {
@@ -55,6 +53,10 @@ export function addTodoTime(todoId, durationSeconds) {
 
 export function getTodoOverviewReport() {
   return invoke("get_todo_overview_report");
+}
+
+export function getTodoCompletionReport() {
+  return invoke("get_todo_completion_report");
 }
 
 export function getOverlayPinned() {

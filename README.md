@@ -16,6 +16,9 @@ The Todo board is a vertically stacked Kanban with three columns:
 
 Each task has one of three priorities: **High**, **Medium**, or **Low**.
 
-Scheduling (assigning a date) is separate from board status — a task can sit in any column with or without a schedule date.
+Scheduling (assigning a date) is separate from board status. A Todo created
+from the Board is scheduled for the local current day by default, so it
+appears in Today and the current calendar week; users can later move it to
+another date or remove its schedule in the edit dialog.
 
 When upgrading from an older database, historic `open` and `backlog` tasks move into **Cần làm** while preserving metadata and schedule history.

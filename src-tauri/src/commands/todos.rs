@@ -1,38 +1,59 @@
 use std::sync::Mutex;
 
 use rusqlite::Connection;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::commands::error::map_db_error;
-use crate::db::{dates, settings, todo_assignments, todo_overview, todo_time_logs, todos};
+use crate::db::{
+    dates, settings, todo_assignments, todo_completion_stats, todo_overview, todo_time_logs, todos,
+};
 use crate::models::todo::{
-    AddTodoTimeInput, CreateTodoInput, MoveTodoInput, ReorderTodosInput, ScheduleTodoInput, Todo,
-    TodoOverviewReport, UpdateTodoInput,
+    AddTodoTimeInput, CreateTodoInput, MoveTodoInput, ScheduleTodoInput, Todo, TodoBoardSnapshot,
+    TodoCompletionReport, TodoOverviewReport, TodosChangedPayload, UpdateTodoInput,
 };
 use crate::overlay;
+
+const SOURCE_BOARD: &str = "board";
+const SOURCE_OTHER: &str = "other";
 
 fn with_sync<T>(
     app: &AppHandle,
     conn: &Connection,
+    source: &str,
+    request_id: Option<String>,
     result: Result<T, crate::db::DbError>,
 ) -> Result<T, String> {
     let value = result.map_err(map_db_error)?;
     if let Err(err) = overlay::sync_overlay_visibility(app, conn) {
         eprintln!("todo overlay sync failed after mutation: {err}");
     }
+    let payload = TodosChangedPayload {
+        source: source.to_string(),
+        request_id,
+    };
+    if let Err(err) = app.emit("todos-changed", &payload) {
+        eprintln!("todo app refresh failed after mutation: {err}");
+    }
     Ok(value)
 }
 
-#[tauri::command]
-pub fn list_inbox_todos(state: State<'_, Mutex<Connection>>) -> Result<Vec<Todo>, String> {
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    todos::list_inbox(&conn).map_err(map_db_error)
+/// Run a board mutate, then observe the kanban snapshot for the local today.
+fn mutate_then_snapshot<F, T>(
+    conn: &Connection,
+    mutate: F,
+) -> crate::db::DbResult<TodoBoardSnapshot>
+where
+    F: FnOnce() -> crate::db::DbResult<T>,
+{
+    let _ = mutate()?;
+    todos::list_kanban_snapshot(conn, dates::local_today())
 }
 
 #[tauri::command]
-pub fn list_kanban_todos(state: State<'_, Mutex<Connection>>) -> Result<Vec<Todo>, String> {
+pub fn list_kanban_todos(state: State<'_, Mutex<Connection>>) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    todos::list_kanban(&conn).map_err(map_db_error)
+    todos::list_kanban_snapshot(&conn, dates::local_today()).map_err(map_db_error)
 }
 
 #[tauri::command]
@@ -46,37 +67,43 @@ pub fn move_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     input: MoveTodoInput,
-) -> Result<Vec<Todo>, String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     with_sync(
         &app,
         &conn,
-        todos::move_to_status(&conn, input.todo_id, &input.status, &input.ordered_todo_ids),
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || {
+            todos::move_to_status(&conn, input.todo_id, &input.status, &input.ordered_todo_ids)
+        }),
     )
 }
 
-#[tauri::command]
-pub fn list_todos_for_date(
-    state: State<'_, Mutex<Connection>>,
-    date: String,
-    open_only: bool,
-) -> Result<Vec<Todo>, String> {
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    if open_only {
-        todo_assignments::list_overlay_today(&conn, &date).map_err(map_db_error)
-    } else {
-        todo_assignments::list_for_board_date(&conn, &date).map_err(map_db_error)
+fn create_for_today(conn: &Connection, input: &CreateTodoInput) -> crate::db::DbResult<Todo> {
+    let today = dates::iso(dates::local_today());
+    match input.status.as_deref() {
+        None | Some("todo") => todo_assignments::create_scheduled(conn, input, &today),
+        Some(status) => todo_assignments::create_scheduled_with_status(conn, input, &today, status),
     }
 }
 
 #[tauri::command]
 pub fn create_todo(
+    app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     input: CreateTodoInput,
-) -> Result<Todo, String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    let id = todos::insert(&conn, &input).map_err(map_db_error)?;
-    todos::get_by_id(&conn, id).map_err(map_db_error)
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || create_for_today(&conn, &input)),
+    )
 }
 
 #[tauri::command]
@@ -85,9 +112,50 @@ pub fn update_todo(
     state: State<'_, Mutex<Connection>>,
     id: i64,
     input: UpdateTodoInput,
-) -> Result<Todo, String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    with_sync(&app, &conn, todos::update_title_notes(&conn, id, &input))
+    let today = dates::iso(dates::local_today());
+    let schedule = input.schedule_date.as_ref().map(|opt| opt.as_deref());
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || {
+            todo_assignments::update_with_schedule(&conn, id, &input, schedule, &today)
+        }),
+    )
+}
+
+#[tauri::command]
+pub fn extend_todo_duration(
+    app: AppHandle,
+    state: State<'_, Mutex<Connection>>,
+    todo_id: i64,
+    additional_minutes: i64,
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_OTHER,
+        request_id,
+        mutate_then_snapshot(&conn, || {
+            todos::extend_duration(&conn, todo_id, additional_minutes)
+        }),
+    )
+}
+
+#[tauri::command]
+pub fn notify_todo_timer_expired(app: AppHandle, title: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title("Hết thời lượng Todo")
+        .body(format!("Todo \"{title}\" đã hết thời lượng."))
+        .show()
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -95,10 +163,17 @@ pub fn delete_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     id: i64,
-) -> Result<(), String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     let today = dates::iso(dates::local_today());
-    with_sync(&app, &conn, todos::delete_or_soft(&conn, id, &today))
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || todos::delete_or_soft(&conn, id, &today)),
+    )
 }
 
 #[tauri::command]
@@ -106,12 +181,20 @@ pub fn complete_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     id: i64,
-) -> Result<Todo, String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     let now = chrono::Local::now().to_rfc3339();
-    with_sync(&app, &conn, todos::complete_flow(&conn, id, &now))
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || todos::complete_flow(&conn, id, &now)),
+    )
 }
 
+/// Unused by FE board (RQ-09). Kept as stub surface; do not expand reopen behavior.
 #[tauri::command]
 pub fn reopen_todo(
     app: AppHandle,
@@ -119,18 +202,13 @@ pub fn reopen_todo(
     id: i64,
 ) -> Result<Todo, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    with_sync(&app, &conn, todos::reopen_flow(&conn, id))
-}
-
-#[tauri::command]
-pub fn cancel_todo(
-    app: AppHandle,
-    state: State<'_, Mutex<Connection>>,
-    id: i64,
-) -> Result<Todo, String> {
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    let today = dates::iso(dates::local_today());
-    with_sync(&app, &conn, todos::cancel_flow(&conn, id, &today))
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_OTHER,
+        None,
+        todos::reopen_flow(&conn, id),
+    )
 }
 
 #[tauri::command]
@@ -138,12 +216,17 @@ pub fn schedule_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     input: ScheduleTodoInput,
-) -> Result<Todo, String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     with_sync(
         &app,
         &conn,
-        todo_assignments::schedule(&conn, input.todo_id, &input.schedule_date),
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || {
+            todo_assignments::schedule(&conn, input.todo_id, &input.schedule_date)
+        }),
     )
 }
 
@@ -152,24 +235,19 @@ pub fn unschedule_todo(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     todo_id: i64,
-) -> Result<(), String> {
+    request_id: Option<String>,
+) -> Result<TodoBoardSnapshot, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    with_sync(&app, &conn, todo_assignments::unschedule(&conn, todo_id))
-}
-
-#[tauri::command]
-pub fn reorder_todos(
-    app: AppHandle,
-    state: State<'_, Mutex<Connection>>,
-    input: ReorderTodosInput,
-) -> Result<Vec<Todo>, String> {
-    let conn = state.lock().map_err(|e| e.to_string())?;
-    todo_assignments::reorder(&conn, &input.schedule_date, &input.todo_ids)
-        .map_err(map_db_error)?;
-    let list =
-        todo_assignments::list_for_board_date(&conn, &input.schedule_date).map_err(map_db_error)?;
-    overlay::sync_overlay_visibility(&app, &conn)?;
-    Ok(list)
+    let today = dates::iso(dates::local_today());
+    with_sync(
+        &app,
+        &conn,
+        SOURCE_BOARD,
+        request_id,
+        mutate_then_snapshot(&conn, || {
+            todo_assignments::unschedule(&conn, todo_id, &today)
+        }),
+    )
 }
 
 #[tauri::command]
@@ -180,7 +258,14 @@ pub fn add_todo_time(
     let conn = state.lock().map_err(|e| e.to_string())?;
     let today = dates::iso(dates::local_today());
     let now = chrono::Local::now().to_rfc3339();
-    todo_time_logs::add_duration(&conn, input.todo_id, &today, input.duration_seconds, &now)
+    todo_time_logs::add_duration_with_operation(
+        &conn,
+        input.todo_id,
+        &today,
+        input.duration_seconds,
+        &now,
+        input.operation_id.as_deref(),
+    )
         .map_err(map_db_error)
 }
 
@@ -190,6 +275,14 @@ pub fn get_todo_overview_report(
 ) -> Result<TodoOverviewReport, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
     todo_overview::build(&conn, dates::local_today()).map_err(map_db_error)
+}
+
+#[tauri::command]
+pub fn get_todo_completion_report(
+    state: State<'_, Mutex<Connection>>,
+) -> Result<TodoCompletionReport, String> {
+    let conn = state.lock().map_err(|e| e.to_string())?;
+    todo_completion_stats::build(&conn, dates::local_today()).map_err(map_db_error)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -242,9 +335,11 @@ pub fn set_overlay_collapsed(
     app: AppHandle,
     state: State<'_, Mutex<Connection>>,
     collapsed: bool,
+    timer_running: Option<bool>,
 ) -> Result<bool, String> {
     let conn = state.lock().map_err(|e| e.to_string())?;
-    overlay::apply_collapsed_state(&app, &conn, collapsed)?;
+    let timer_running = timer_running.unwrap_or(false);
+    overlay::apply_collapsed_state(&app, &conn, collapsed, timer_running)?;
     Ok(collapsed)
 }
 
@@ -291,6 +386,11 @@ mod tests {
             &CreateTodoInput {
                 title: "A".into(),
                 notes: None,
+                priority: None,
+                status: None,
+                reminder_enabled: None,
+                reminder_time: None,
+                estimated_duration_minutes: None,
             },
         )
         .unwrap();
@@ -305,5 +405,62 @@ mod tests {
             );
             assert_eq!(todos::get_by_id(&conn, id).unwrap().status, "todo");
         }
+    }
+
+    #[test]
+    fn create_for_today_uses_scheduled_create_flow() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+
+        let created = create_for_today(
+            &conn,
+            &CreateTodoInput {
+                title: "From command".into(),
+                notes: None,
+                priority: None,
+                status: None,
+                reminder_enabled: None,
+                reminder_time: None,
+                estimated_duration_minutes: None,
+            },
+        )
+        .unwrap();
+
+        let today = dates::iso(dates::local_today());
+        assert_eq!(created.schedule_date.as_deref(), Some(today.as_str()));
+        assert_eq!(created.assignment_state.as_deref(), Some("pending"));
+        assert_eq!(created.is_current, Some(true));
+        assert!(created.reminder_enabled);
+        assert_eq!(
+            created.reminder_time.as_deref(),
+            Some(crate::models::reminder::DEFAULT_REMINDER_TIME)
+        );
+    }
+
+    #[test]
+    fn mutate_then_snapshot_returns_board_visible_after_create() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+
+        let snapshot = mutate_then_snapshot(&conn, || {
+            create_for_today(
+                &conn,
+                &CreateTodoInput {
+                    title: "Snap".into(),
+                    notes: None,
+                    priority: None,
+                    status: None,
+                    reminder_enabled: None,
+                    reminder_time: None,
+                    estimated_duration_minutes: None,
+                },
+            )
+        })
+        .unwrap();
+
+        assert_eq!(snapshot.today, dates::iso(dates::local_today()));
+        assert_eq!(snapshot.todos.len(), 1);
+        assert_eq!(snapshot.todos[0].title, "Snap");
+        assert_ne!(snapshot.todos[0].status, "cancelled");
     }
 }

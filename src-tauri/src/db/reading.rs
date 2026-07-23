@@ -184,6 +184,8 @@ mod tests {
                 end_date: "2026-12-31".to_string(),
                 category: Some("reading".to_string()),
                 target_minutes_total: Some(600),
+                reminder_enabled: None,
+                reminder_time: None,
             },
         )
         .unwrap();

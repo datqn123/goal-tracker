@@ -12,7 +12,7 @@ import {
   todoBoardPath,
   todoDashboardPath,
 } from "./core/format.js";
-import { register, start, setRouteListener, navigate } from "./core/router.js";
+import { currentRoute, register, start, setRouteListener, navigate } from "./core/router.js";
 import { listGoalSummaries, deleteGoal } from "./services/goals.js";
 import { renderSidebar } from "./components/sidebar.js";
 import { renderGoalsEmpty } from "./views/goals-view.js";
@@ -33,6 +33,16 @@ import { closeDayPopover } from "./components/day-popover.js";
 import { initTheme } from "./core/theme.js";
 import { renderThemeToggle } from "./components/theme-toggle.js";
 import { openSettingsModal } from "./components/settings-modal.js";
+import {
+  shouldIgnoreTodosChangedEvent,
+  shouldRefreshTodoRoute,
+  shouldRemountOnTodoChange,
+  runTodoBoardSoftRefresh,
+} from "./todo-refresh-state.js";
+import {
+  isReminderAlarmOwnedEvent,
+  shouldRemountMainOnReminderEvent,
+} from "./reminder-event-policy.js";
 
 initTheme();
 
@@ -317,6 +327,35 @@ setRouteListener((route) => {
   if (route.name.startsWith("todo")) shell.activeNav = "todo";
 });
 
+async function listenForTodoChanges() {
+  const { listen } = window.__TAURI__.event;
+  // Keep todos-changed soft-refresh/remount as-is. Reminder events are owned by
+  // the pre-declared reminder-alarm window — never remount or focus main for them.
+  if (
+    isReminderAlarmOwnedEvent("reminder-fired") &&
+    shouldRemountMainOnReminderEvent("reminder-fired")
+  ) {
+    // Unreachable guard: documents the contract for future listeners.
+    throw new Error("main must not remount on reminder-fired");
+  }
+  await listen("todos-changed", (event) => {
+    if (shouldIgnoreTodosChangedEvent(event?.payload)) return;
+    currentRoute()
+      .then((route) => {
+        if (!shouldRefreshTodoRoute(route.name)) return;
+        if (shouldRemountOnTodoChange(route.name)) {
+          navigate(location.hash);
+          return;
+        }
+        const refresh = runTodoBoardSoftRefresh();
+        if (refresh && typeof refresh.then === "function") {
+          refresh.catch((err) => showError(err.message));
+        }
+      })
+      .catch((err) => showError(err.message));
+  });
+}
+
 window.addEventListener("unhandledrejection", (e) => {
   showError(e.reason?.message ?? "Đã xảy ra lỗi");
 });
@@ -326,6 +365,7 @@ window.addEventListener("error", (e) => {
 });
 
 mountShell();
+listenForTodoChanges().catch((err) => showError(err.message));
 refreshSidebar().then(() => {
   if (!location.hash || location.hash === "#/goals") {
     location.hash = "#/overview";

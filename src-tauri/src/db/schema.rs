@@ -36,6 +36,11 @@ fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
     } else {
         "0"
     };
+    let duration_expr = if has_column(conn, "todos", "estimated_duration_minutes")? {
+        "estimated_duration_minutes"
+    } else {
+        "NULL"
+    };
     let snapshot_sql = format!(
         "DROP TABLE IF EXISTS temp.todo_migration_order;
          CREATE TEMP TABLE todo_migration_order AS
@@ -46,10 +51,10 @@ fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
          FROM todos"
     );
     let copy_sql = format!(
-        "INSERT INTO todos_next (id, title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
+        "INSERT INTO todos_next (id, title, notes, status, priority, estimated_duration_minutes, board_sort_order, created_at, completed_at, updated_at)
          SELECT id, title, notes,
                 CASE WHEN status IN ('open','backlog') THEN 'todo' ELSE status END,
-                {priority_expr}, 0, created_at, completed_at, updated_at
+                {priority_expr}, {duration_expr}, 0, created_at, completed_at, updated_at
          FROM todos"
     );
 
@@ -65,6 +70,7 @@ fn migrate_legacy_todos(conn: &Connection) -> DbResult<()> {
                 notes TEXT,
                 status TEXT NOT NULL CHECK(status IN ('todo','in_progress','done','cancelled')) DEFAULT 'todo',
                 priority TEXT NOT NULL CHECK(priority IN ('high','medium','low')) DEFAULT 'medium',
+                estimated_duration_minutes INTEGER,
                 board_sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 completed_at TEXT,
@@ -136,6 +142,12 @@ fn ensure_todo_columns_and_indexes(conn: &Connection) -> DbResult<()> {
             [],
         )?;
     }
+    if !has_column(conn, "todos", "estimated_duration_minutes")? {
+        conn.execute(
+            "ALTER TABLE todos ADD COLUMN estimated_duration_minutes INTEGER",
+            [],
+        )?;
+    }
     conn.execute_batch(
         "
         CREATE INDEX IF NOT EXISTS idx_todos_status_order ON todos(status, board_sort_order);
@@ -186,6 +198,7 @@ pub fn init(conn: &Connection) -> DbResult<()> {
             notes TEXT,
             status TEXT NOT NULL CHECK(status IN ('todo','in_progress','done','cancelled')) DEFAULT 'todo',
             priority TEXT NOT NULL CHECK(priority IN ('high','medium','low')) DEFAULT 'medium',
+            estimated_duration_minutes INTEGER,
             board_sort_order INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             completed_at TEXT,
@@ -217,6 +230,53 @@ pub fn init(conn: &Connection) -> DbResult<()> {
             FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_todo_time_logs_todo_date ON todo_time_logs(todo_id, log_date);
+
+        CREATE TABLE IF NOT EXISTS todo_time_log_receipts (
+            operation_id TEXT PRIMARY KEY,
+            todo_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS todo_reminders (
+            todo_id INTEGER PRIMARY KEY,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+            reminder_time TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS goal_reminders (
+            goal_id INTEGER PRIMARY KEY,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+            reminder_time TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (goal_id) REFERENCES goals(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS reminder_occurrences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            todo_id INTEGER,
+            goal_id INTEGER,
+            reminder_date TEXT NOT NULL,
+            next_fire_at TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('scheduled','active','snoozed','dismissed','suppressed')),
+            snoozed_until TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE,
+            FOREIGN KEY (goal_id) REFERENCES goals(id) ON DELETE CASCADE,
+            CHECK (
+                (todo_id IS NOT NULL AND goal_id IS NULL)
+                OR (todo_id IS NULL AND goal_id IS NOT NULL)
+            )
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_occ_todo_date
+            ON reminder_occurrences(todo_id, reminder_date) WHERE todo_id IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_occ_goal_date
+            ON reminder_occurrences(goal_id, reminder_date) WHERE goal_id IS NOT NULL;
         ",
     )?;
 
@@ -297,6 +357,91 @@ mod tests {
         assert!(sql.contains("'todo'"));
         assert!(!sql.contains("'backlog'"));
         assert!(!sql.contains("'open'"));
+        assert!(sql.contains("estimated_duration_minutes"));
+    }
+
+    #[test]
+    fn init_adds_duration_to_existing_modern_schema() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, notes TEXT,
+                status TEXT NOT NULL CHECK(status IN ('todo','in_progress','done','cancelled')),
+                priority TEXT NOT NULL DEFAULT 'medium',
+                board_sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL, completed_at TEXT, updated_at TEXT NOT NULL
+            );
+            INSERT INTO todos VALUES
+              (1, 'Existing', NULL, 'todo', 'medium', 0, '2026-07-10T00:00:00+07:00', NULL, '2026-07-10T00:00:00+07:00');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+        assert!(has_column(&conn, "todos", "estimated_duration_minutes").unwrap());
+        let row: (String, Option<i64>) = conn
+            .query_row(
+                "SELECT title, estimated_duration_minutes FROM todos WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("Existing".into(), None));
+        init(&conn).unwrap();
+        assert!(has_column(&conn, "todos", "estimated_duration_minutes").unwrap());
+    }
+
+    #[test]
+    fn legacy_rebuild_copies_existing_duration_or_defaults_null() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, notes TEXT,
+                status TEXT NOT NULL CHECK(status IN ('open','done','cancelled')),
+                estimated_duration_minutes INTEGER,
+                created_at TEXT NOT NULL, completed_at TEXT, updated_at TEXT NOT NULL
+            );
+            INSERT INTO todos VALUES
+              (1, 'Timed', NULL, 'open', 90, '2026-07-10T00:00:00+07:00', NULL, '2026-07-10T00:00:00+07:00');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+        let row: (String, Option<i64>) = conn
+            .query_row(
+                "SELECT status, estimated_duration_minutes FROM todos WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("todo".into(), Some(90)));
+    }
+
+    #[test]
+    fn legacy_rebuild_defaults_duration_to_null_when_old_schema_lacks_column() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, notes TEXT,
+                status TEXT NOT NULL CHECK(status IN ('open','done','cancelled')),
+                created_at TEXT NOT NULL, completed_at TEXT, updated_at TEXT NOT NULL
+            );
+            INSERT INTO todos VALUES
+              (1, 'Untimed', NULL, 'open', '2026-07-10T00:00:00+07:00', NULL, '2026-07-10T00:00:00+07:00');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+        let duration: Option<i64> = conn
+            .query_row(
+                "SELECT estimated_duration_minutes FROM todos WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(duration, None);
     }
 
     #[test]
@@ -552,5 +697,124 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(orders, vec![(1, 0), (2, 1)]);
+    }
+
+    #[test]
+    fn init_creates_reminder_tables_and_indexes() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        init(&conn).unwrap();
+
+        let tables: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('todo_reminders','goal_reminders','reminder_occurrences')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 3);
+
+        let indexes: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index'
+                 AND name IN ('idx_reminder_occ_todo_date','idx_reminder_occ_goal_date')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 2);
+
+        let occ_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='reminder_occurrences'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(occ_sql.contains("scheduled"));
+        assert!(occ_sql.contains("suppressed"));
+        assert!(occ_sql.contains("todo_id IS NOT NULL AND goal_id IS NULL"));
+    }
+
+    #[test]
+    fn init_reminder_tables_is_idempotent() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        init(&conn).unwrap();
+        init(&conn).unwrap();
+
+        let tables: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('todo_reminders','goal_reminders','reminder_occurrences')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 3);
+    }
+
+    #[test]
+    fn reminder_rows_cascade_when_owner_deleted() {
+        let conn = open(std::path::Path::new(":memory:")).unwrap();
+        init(&conn).unwrap();
+        let ts = "2026-07-18T00:00:00+07:00";
+
+        conn.execute(
+            "INSERT INTO todos (id, title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
+             VALUES (1, 'T', NULL, 'todo', 'medium', 0, ?1, NULL, ?1)",
+            [ts],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO goals (id, title, description, start_date, end_date, created_at, category)
+             VALUES (1, 'G', NULL, '2026-07-01', '2026-07-31', ?1, 'general')",
+            [ts],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO todo_reminders (todo_id, enabled, reminder_time, created_at, updated_at)
+             VALUES (1, 1, '09:00', ?1, ?1)",
+            [ts],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO goal_reminders (goal_id, enabled, reminder_time, created_at, updated_at)
+             VALUES (1, 1, '09:00', ?1, ?1)",
+            [ts],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reminder_occurrences
+             (todo_id, goal_id, reminder_date, next_fire_at, state, snoozed_until, created_at, updated_at)
+             VALUES (1, NULL, '2026-07-18', ?1, 'scheduled', NULL, ?1, ?1)",
+            [ts],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reminder_occurrences
+             (todo_id, goal_id, reminder_date, next_fire_at, state, snoozed_until, created_at, updated_at)
+             VALUES (NULL, 1, '2026-07-18', ?1, 'scheduled', NULL, ?1, ?1)",
+            [ts],
+        )
+        .unwrap();
+
+        conn.execute("DELETE FROM todos WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM goals WHERE id = 1", []).unwrap();
+
+        let todo_reminder_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM todo_reminders", [], |row| row.get(0))
+            .unwrap();
+        let goal_reminder_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM goal_reminders", [], |row| row.get(0))
+            .unwrap();
+        let occ_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reminder_occurrences", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(todo_reminder_count, 0);
+        assert_eq!(goal_reminder_count, 0);
+        assert_eq!(occ_count, 0);
     }
 }

@@ -54,6 +54,35 @@
   --color-heatmap-2: #ff8a65;
   --color-heatmap-3: #ff5722;
   --color-heatmap-4: #e64a19;
+
+  /* Todo status */
+  --todo-status-todo-solid: #2563eb;
+  --todo-status-todo-bg: #dbeafe;
+  --todo-status-todo-border: #93c5fd;
+  --todo-status-todo-on: #ffffff;
+  --todo-status-progress-solid: #d97706;
+  --todo-status-progress-bg: #ffedd5;
+  --todo-status-progress-border: #fdba74;
+  --todo-status-progress-on: #ffffff;
+  --todo-status-done-solid: #006948;
+  --todo-status-done-bg: #d1fae5;
+  --todo-status-done-border: #6ee7b7;
+  --todo-status-done-on: #ffffff;
+
+  /* Todo priority */
+  --todo-prio-high-solid: #e11d48;
+  --todo-prio-high-bg: #ffe4e6;
+  --todo-prio-high-border: #fda4af;
+  --todo-prio-high-on: #9f1239;
+  --todo-prio-medium-solid: #d97706;
+  --todo-prio-medium-bg: #ffedd5;
+  --todo-prio-medium-border: #fdba74;
+  --todo-prio-medium-on: #9a3412;
+  --todo-prio-low-solid: #0d9488;
+  --todo-prio-low-bg: #ccfbf1;
+  --todo-prio-low-border: #5eead4;
+  --todo-prio-low-on: #115e59;
+
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", monospace;
   --sidebar-width: 260px;
@@ -129,6 +158,35 @@
   --color-heatmap-2: #8b3a20;
   --color-heatmap-3: #c44a1a;
   --color-heatmap-4: #e64a19;
+
+  /* Todo status */
+  --todo-status-todo-solid: #60a5fa;
+  --todo-status-todo-bg: #1e3a5f;
+  --todo-status-todo-border: #3b82f6;
+  --todo-status-todo-on: #0f172a;
+  --todo-status-progress-solid: #fbbf24;
+  --todo-status-progress-bg: #4a3510;
+  --todo-status-progress-border: #d97706;
+  --todo-status-progress-on: #1c1408;
+  --todo-status-done-solid: #68dba9;
+  --todo-status-done-bg: #1b3328;
+  --todo-status-done-border: #2d5a45;
+  --todo-status-done-on: #002114;
+
+  /* Todo priority */
+  --todo-prio-high-solid: #fb7185;
+  --todo-prio-high-bg: #4c1d24;
+  --todo-prio-high-border: #e11d48;
+  --todo-prio-high-on: #fecdd3;
+  --todo-prio-medium-solid: #fbbf24;
+  --todo-prio-medium-bg: #4a3510;
+  --todo-prio-medium-border: #d97706;
+  --todo-prio-medium-on: #fde68a;
+  --todo-prio-low-solid: #2dd4bf;
+  --todo-prio-low-bg: #134e4a;
+  --todo-prio-low-border: #0d9488;
+  --todo-prio-low-on: #99f6e4;
+
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.5);

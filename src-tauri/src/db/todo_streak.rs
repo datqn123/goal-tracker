@@ -1,168 +1,99 @@
 use chrono::NaiveDate;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
-use crate::db::streak::StreakCounts;
-use crate::db::{dates, DbResult};
-
-fn load_scheduled_day_results(conn: &Connection, today: NaiveDate) -> DbResult<Vec<bool>> {
-    let mut stmt = conn.prepare(
-        "SELECT
-             schedule_date,
-             SUM(CASE WHEN state != 'cancelled' THEN 1 ELSE 0 END) AS scheduled,
-             SUM(CASE WHEN state != 'cancelled' AND state != 'done' THEN 1 ELSE 0 END) AS incomplete
-         FROM todo_assignments
-         WHERE schedule_date <= ?1
-         GROUP BY schedule_date
-         HAVING scheduled > 0
-         ORDER BY schedule_date ASC",
-    )?;
-    let rows = stmt.query_map(params![dates::iso(today)], |row| {
-        let incomplete: i64 = row.get(2)?;
-        Ok(incomplete == 0)
-    })?;
-    let mut results = Vec::new();
-    for row in rows {
-        results.push(row?);
-    }
-    Ok(results)
-}
-
-fn compute_longest(results: &[bool]) -> u32 {
-    let mut longest = 0u32;
-    let mut run = 0u32;
-    for all_done in results {
-        if *all_done {
-            run += 1;
-            longest = longest.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    longest
-}
+use crate::db::streak::{self, StreakCounts};
+use crate::db::{todo_completion_stats, DbResult};
 
 pub fn compute(conn: &Connection, today: NaiveDate) -> DbResult<StreakCounts> {
-    let results = load_scheduled_day_results(conn, today)?;
-    let mut current = 0u32;
-    for all_done in results.iter().rev() {
-        if *all_done {
-            current += 1;
-        } else {
-            break;
-        }
-    }
-    let longest = compute_longest(&results);
-    Ok(StreakCounts { current, longest })
+    let counts = todo_completion_stats::load_day_counts(conn)?;
+    // BTreeMap keys are already sorted ascending; filter out any future dates.
+    let dates: Vec<NaiveDate> = counts
+        .keys()
+        .copied()
+        .filter(|date| *date <= today)
+        .collect();
+    Ok(StreakCounts {
+        current: streak::compute_current_streak(&dates, today),
+        longest: streak::compute_longest_streak(&dates),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{open, schema, todo_assignments, todos};
-    use crate::models::todo::CreateTodoInput;
+    use crate::db::{open, schema};
+    use rusqlite::params;
     use std::path::Path;
 
+    fn insert_done(conn: &Connection, title: &str, completed_at: &str) {
+        conn.execute(
+            "INSERT INTO todos
+             (title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
+             VALUES (?1, NULL, 'done', 'medium', 0, '2026-01-01T00:00:00Z', ?2, '2026-01-01T00:00:00Z')",
+            params![title, completed_at],
+        )
+        .unwrap();
+    }
+
+    fn insert_cancelled(conn: &Connection, title: &str, completed_at: &str) {
+        conn.execute(
+            "INSERT INTO todos
+             (title, notes, status, priority, board_sort_order, created_at, completed_at, updated_at)
+             VALUES (?1, NULL, 'cancelled', 'medium', 0, '2026-01-01T00:00:00Z', ?2, '2026-01-01T00:00:00Z')",
+            params![title, completed_at],
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn streak_not_washed_by_moving_pending_off_yesterday() {
+    fn no_completions_gives_zero_streak() {
         let conn = open(Path::new(":memory:")).unwrap();
         schema::init(&conn).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
-        let id = todos::insert(
+        let s = compute(&conn, today).unwrap();
+        assert_eq!(s.current, 0);
+        assert_eq!(s.longest, 0);
+    }
+
+    #[test]
+    fn current_streak_breaks_after_gap_days() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 7, 12).unwrap();
+        insert_done(
             &conn,
-            &CreateTodoInput {
-                title: "A".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, id, "2026-07-09").unwrap();
-        todo_assignments::schedule(&conn, id, "2026-07-10").unwrap();
+            "Completed four days ago",
+            "2026-07-08T12:00:00+07:00",
+        );
         let s = compute(&conn, today).unwrap();
         assert_eq!(s.current, 0);
     }
 
     #[test]
-    fn streak_skips_empty_and_counts_all_done_days() {
+    fn streak_breaks_at_empty_past_days() {
         let conn = open(Path::new(":memory:")).unwrap();
         schema::init(&conn).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
-        let a = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "A".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, a, "2026-07-08").unwrap();
-        todos::complete_flow(&conn, a, "t").unwrap();
-
-        let b = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "B".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        let c = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "C".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, b, "2026-07-10").unwrap();
-        todo_assignments::schedule(&conn, c, "2026-07-10").unwrap();
-        todos::complete_flow(&conn, b, "t").unwrap();
-        todos::complete_flow(&conn, c, "t").unwrap();
-
+        // Completed four days ago (gap breaks current streak)
+        insert_done(&conn, "A", "2026-07-06T12:00:00+07:00");
+        // Two completed today (same day → one streak day)
+        insert_done(&conn, "B", "2026-07-10T09:00:00+07:00");
+        insert_done(&conn, "C", "2026-07-10T14:00:00+07:00");
         let s = compute(&conn, today).unwrap();
-        assert_eq!(s.current, 2);
-        assert!(s.longest >= 2);
+        assert_eq!(s.current, 1);
+        assert_eq!(s.longest, 1);
     }
 
     #[test]
-    fn longest_skips_empty_days_when_current_is_broken() {
+    fn current_streak_uses_yesterday_when_today_empty() {
         let conn = open(Path::new(":memory:")).unwrap();
         schema::init(&conn).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 7, 11).unwrap();
-
-        let first = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "First".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, first, "2026-07-08").unwrap();
-        todos::complete_flow(&conn, first, "t").unwrap();
-
-        let second = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "Second".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, second, "2026-07-10").unwrap();
-        todos::complete_flow(&conn, second, "t").unwrap();
-
-        let pending = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "Pending".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, pending, "2026-07-11").unwrap();
-
+        insert_done(&conn, "First", "2026-07-09T09:00:00+07:00");
+        insert_done(&conn, "Second", "2026-07-10T09:00:00+07:00");
+        // No completion on today (07-11); streak uses yesterday
         let s = compute(&conn, today).unwrap();
-        assert_eq!(s.current, 0);
+        assert_eq!(s.current, 2);
         assert_eq!(s.longest, 2);
     }
 
@@ -171,32 +102,27 @@ mod tests {
         let conn = open(Path::new(":memory:")).unwrap();
         schema::init(&conn).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 7, 11).unwrap();
-
-        for (title, date) in [("Old", "2022-01-01"), ("Recent", "2026-07-10")] {
-            let id = todos::insert(
-                &conn,
-                &CreateTodoInput {
-                    title: title.into(),
-                    notes: None,
-                },
-            )
-            .unwrap();
-            todo_assignments::schedule(&conn, id, date).unwrap();
-            todos::complete_flow(&conn, id, "t").unwrap();
-        }
-
-        let pending = todos::insert(
-            &conn,
-            &CreateTodoInput {
-                title: "Pending".into(),
-                notes: None,
-            },
-        )
-        .unwrap();
-        todo_assignments::schedule(&conn, pending, "2026-07-11").unwrap();
-
+        insert_done(&conn, "Old first", "2022-01-01T09:00:00+07:00");
+        insert_done(&conn, "Old second", "2022-01-02T09:00:00+07:00");
+        insert_done(&conn, "Recent", "2026-07-10T09:00:00+07:00");
+        // current = 1 (uses yesterday 07-10); longest = 2 (2022-01-01..02)
         let s = compute(&conn, today).unwrap();
-        assert_eq!(s.current, 0);
+        assert_eq!(s.current, 1);
         assert_eq!(s.longest, 2);
+    }
+
+    #[test]
+    fn streak_uses_distinct_completion_dates_and_ignores_deleted_rows() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        schema::init(&conn).unwrap();
+        insert_done(&conn, "A", "2026-07-13T09:00:00+07:00");
+        insert_done(&conn, "B", "2026-07-13T10:00:00+07:00");
+        insert_done(&conn, "C", "2026-07-14T09:00:00+07:00");
+        insert_done(&conn, "D", "2026-07-15T09:00:00+07:00");
+        insert_cancelled(&conn, "X", "2026-07-12T09:00:00+07:00");
+
+        let counts = compute(&conn, NaiveDate::from_ymd_opt(2026, 7, 15).unwrap()).unwrap();
+        assert_eq!(counts.current, 3);
+        assert_eq!(counts.longest, 3);
     }
 }

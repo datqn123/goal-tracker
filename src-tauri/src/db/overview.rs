@@ -375,6 +375,8 @@ mod tests {
                 end_date: end.to_string(),
                 category: None,
                 target_minutes_total: None,
+                reminder_enabled: None,
+                reminder_time: None,
             },
         )
         .unwrap()
